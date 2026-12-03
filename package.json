@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "deploy": "npm run build && touch dist/.nojekyll && git -C dist init -b gh-pages && git -C dist config user.name mpmisko && git -C dist config user.email 18229042+mpmisko@users.noreply.github.com && git -C dist add -A && git -C dist commit -m 'Deploy ESCAPE 2035' && git -C dist push -f https://github.com/mpmisko/riftwalker.git gh-pages && rm -rf dist/.git"
+    "deploy": "npm run build && touch dist/.nojekyll && git -C dist init -b gh-pages && git -C dist config user.name mpmisko && git -C dist config user.email 18229042+mpmisko@users.noreply.github.com && git -C dist add -A && git -C dist commit -m 'Deploy ESCAPE 2035' && git -C dist push -f https://github.com/mpmisko/escape.git gh-pages && rm -rf dist/.git"
   },
   "dependencies": {
     "@useblurry/sdk": "0.1.0-alpha.10",
