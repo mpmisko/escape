@@ -65,18 +65,90 @@ body,
   );
 }
 
-/* ─── Cold Open Briefing & Ending Shroud ───────────────────────────────────── */
+/* ─── Cold Open Sound Gate & Slow-Burn Briefing ────────────────────────────── */
 .cinematic-overlay {
   position: absolute;
   inset: 0;
   z-index: 20;
-  background: radial-gradient(circle at center, rgba(4, 7, 13, 0.78) 0%, rgba(2, 3, 6, 0.95) 100%);
-  backdrop-filter: blur(4px);
+  background: radial-gradient(circle at center, rgba(4, 7, 13, 0.84) 0%, rgba(1, 2, 5, 0.97) 100%);
+  backdrop-filter: blur(5px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 28px;
+}
+
+.cinematic-overlay.gate-screen {
+  background: radial-gradient(circle at center, rgba(5, 7, 12, 0.92) 0%, #010204 100%);
+  cursor: pointer;
+}
+
+.gate-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 24px;
+  animation: slowFade 1.8s ease-out forwards;
+}
+
+.gate-eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  color: var(--ash);
+}
+
+.gate-title {
+  letter-spacing: 0.36em;
+  padding-left: 0.36em;
+  opacity: 0.92;
+}
+
+.gate-enter-btn {
+  appearance: none;
+  background: rgba(255, 23, 68, 0.1);
+  border: 1px solid rgba(255, 23, 68, 0.65);
+  color: var(--bone);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  padding: 13px 28px;
+  cursor: pointer;
+  box-shadow: 0 0 28px rgba(255, 23, 68, 0.22);
+  transition: all 0.25s ease;
+}
+
+.gate-enter-btn:hover {
+  background: rgba(255, 23, 68, 0.26);
+  border-color: var(--blood);
+  box-shadow: 0 0 38px rgba(255, 23, 68, 0.5);
+}
+
+.gate-sub {
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: rgba(130, 146, 162, 0.72);
+}
+
+.skip-intro-btn {
+  appearance: none;
+  background: transparent;
+  border: none;
+  color: var(--ash);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  padding: 2px 4px;
+  opacity: 0.75;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.skip-intro-btn:hover {
+  opacity: 1;
+  color: var(--bone);
 }
 
 .briefing-card {
@@ -119,28 +191,53 @@ body,
   text-shadow: 0 0 28px rgba(255, 23, 68, 0.35);
 }
 
+.game-title.slow-reveal {
+  opacity: 0;
+  transform: translateY(8px);
+  animation: lineIn 2.1s forwards ease-out;
+}
+
 .story-monologue {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   font-size: 15px;
-  line-height: 1.55;
+  line-height: 1.6;
   color: #cbd5e1;
+}
+
+.story-monologue.slow-paced {
+  gap: 13px;
+  font-size: 16px;
 }
 
 .story-line {
   opacity: 0;
   transform: translateY(6px);
-  animation: lineIn 0.55s forwards ease-out;
+  animation: lineIn 0.85s forwards ease-out;
+}
+
+.story-line.slow {
+  transform: translateY(8px);
+  animation: lineIn 2.1s forwards cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .story-line.warning {
   color: var(--blood);
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.11em;
   text-transform: uppercase;
-  margin-top: 4px;
-  text-shadow: 0 0 14px rgba(255, 23, 68, 0.45);
+  margin-top: 6px;
+  text-shadow: 0 0 18px rgba(255, 23, 68, 0.55);
+}
+
+.briefing-footer-reveal {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  opacity: 0;
+  transform: translateY(8px);
+  animation: lineIn 2.0s forwards ease-out;
 }
 
 .briefing-rules {
@@ -216,7 +313,7 @@ body,
   box-shadow: 0 0 40px rgba(255, 23, 68, 0.75);
 }
 
-/* ─── Fullscreen 3..2..1..RUN Countdown ────────────────────────────────────── */
+/* ─── Slow 5..4..3..2..1..RUN Awakening Countdown ─────────────────────────── */
 .countdown-overlay {
   position: absolute;
   inset: 0;
@@ -226,23 +323,31 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle, transparent 35%, rgba(0, 0, 0, 0.72) 100%);
+  gap: 14px;
+  background: radial-gradient(circle, rgba(0, 0, 0, 0.18) 25%, rgba(0, 0, 0, 0.82) 100%);
+}
+
+.countdown-caption {
+  font-size: 11px;
+  letter-spacing: 0.28em;
+  color: rgba(237, 242, 247, 0.62);
 }
 
 .countdown-digit {
   font-family: var(--font-display);
-  font-size: clamp(92px, 18vw, 180px);
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: var(--bone);
+  font-size: clamp(78px, 14vw, 148px);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: rgba(237, 242, 247, 0.92);
   text-shadow:
-    -4px 0 rgba(255, 23, 68, 0.8),
-    4px 0 rgba(0, 245, 212, 0.8);
-  animation: slamIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    -3px 0 rgba(255, 23, 68, 0.65),
+    3px 0 rgba(0, 245, 212, 0.55);
+  animation: eerieCount 1.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .countdown-digit.run {
   color: var(--blood);
+  text-shadow: 0 0 34px rgba(255, 23, 68, 0.75);
 }
 
 /* ─── Minimal Survival Horror HUD ──────────────────────────────────────────── */
@@ -504,14 +609,30 @@ body,
   }
 }
 
-@keyframes slamIn {
+@keyframes slowFade {
   from {
     opacity: 0;
-    transform: scale(1.45);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+  }
+}
+
+@keyframes eerieCount {
+  0% {
+    opacity: 0;
+    transform: scale(1.12);
+    filter: blur(6px);
+  }
+  28% {
+    opacity: 0.95;
+    transform: scale(1.02);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0.22;
+    transform: scale(0.96);
+    filter: blur(2px);
   }
 }
 

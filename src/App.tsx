@@ -10,8 +10,8 @@ import { EscapeHud } from './ui/EscapeHud';
 
 const INITIAL_SNAP: EscapeHudSnapshot = {
   phase: 'briefing',
-  countdownNumber: 3,
-  timeRemainingSec: 90,
+  countdownNumber: 5,
+  timeRemainingSec: 105,
   survivedTimeSec: 0,
   inBreachLayer: false,
   stamina: 1,
@@ -106,6 +106,8 @@ export const App: React.FC = () => {
         snap={snap}
         perfProfile={perfProfile}
         muted={muted}
+        onUnlockEerieMusic={() => audioRef.current?.startEerieMusic()}
+        onPlayStorySting={() => audioRef.current?.playStorySting()}
         onStartRun={() => engineRef.current?.initiateCountdown()}
         onSelectSector={handleSelectSector}
         onCyclePerf={handleCyclePerf}

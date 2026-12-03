@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ESCAPE_SECTORS, type EscapeSector } from '../data/sectors';
 import type { EscapeHudSnapshot, PerformanceProfile } from '../engine/EscapeEngine';
 
@@ -6,6 +6,8 @@ export interface EscapeHudProps {
   snap: EscapeHudSnapshot;
   perfProfile: PerformanceProfile;
   muted: boolean;
+  onUnlockEerieMusic: () => void;
+  onPlayStorySting: () => void;
   onStartRun: () => void;
   onSelectSector: (sector: EscapeSector) => void;
   onCyclePerf: () => void;
@@ -39,6 +41,8 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
   snap,
   perfProfile,
   muted,
+  onUnlockEerieMusic,
+  onPlayStorySting,
   onStartRun,
   onSelectSector,
   onCyclePerf,
@@ -48,8 +52,59 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
   onHoldSeverChange,
   onShareResult,
 }) => {
-  // ─── 1. Cold-Open 2035 Story Briefing ───────────────────────────────────────
+  const [transmissionOpened, setTransmissionOpened] = useState(false);
+  const [introSkipped, setIntroSkipped] = useState(false);
+
+  // Trigger the chilling bowed sting right when "Remember: you are not alone." arrives
+  useEffect(() => {
+    if (!transmissionOpened || introSkipped || snap.phase !== 'briefing') return;
+    const timer = window.setTimeout(() => {
+      onPlayStorySting();
+    }, 18600);
+    return () => window.clearTimeout(timer);
+  }, [transmissionOpened, introSkipped, snap.phase, onPlayStorySting]);
+
+  const handleOpenTransmission = () => {
+    if (transmissionOpened) return;
+    onUnlockEerieMusic();
+    setTransmissionOpened(true);
+  };
+
+  // ─── 1. Cold-Open 2035 Slow-Burn Story Briefing ─────────────────────────────
   if (snap.phase === 'briefing') {
+    if (!transmissionOpened) {
+      return (
+        <div
+          className="cinematic-overlay gate-screen"
+          onClick={handleOpenTransmission}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') handleOpenTransmission();
+          }}
+        >
+          <div className="gate-box">
+            <div className="gate-eyebrow">
+              <span className="rec-dot" />
+              INTERCEPTED TRANSMISSION // LONDON, 2035
+            </div>
+            <h1 className="game-title gate-title">ESCAPE</h1>
+            <button className="gate-enter-btn" onClick={handleOpenTransmission}>
+              CLICK TO ENTER — SOUND ON
+            </button>
+            <div className="gate-sub">
+              {snap.worldReady
+                ? 'NEURAL STREET SCAN READY // HEADPHONES RECOMMENDED'
+                : 'STREAMING 3D REALITY SCAN // HEADPHONES RECOMMENDED'}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const d = (seconds: number) => (introSkipped ? '0s' : `${seconds}s`);
+    const dur = introSkipped ? '0.45s' : '2.1s';
+
     return (
       <div className="cinematic-overlay">
         <div className="briefing-card">
@@ -58,71 +113,117 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
               <span className="rec-dot" />
               ENCRYPTED FEED // YEAR 2035
             </span>
-            <span>
-              {snap.worldReady ? 'NEURAL STREAM LOCKED' : 'BUFFERING STREET SCAN...'}
+            <span style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <span>
+                {snap.worldReady ? 'NEURAL STREAM LOCKED' : 'BUFFERING STREET SCAN...'}
+              </span>
+              {!introSkipped && (
+                <button
+                  className="skip-intro-btn"
+                  onClick={() => setIntroSkipped(true)}
+                >
+                  SKIP INTRO &rarr;
+                </button>
+              )}
+              <button className="skip-intro-btn" onClick={onToggleMute}>
+                {muted ? 'UNMUTE' : 'MUTE'}
+              </button>
             </span>
           </div>
 
-          <h1 className="game-title">ESCAPE</h1>
+          <h1
+            className="game-title slow-reveal"
+            style={{ animationDelay: d(0.2), animationDuration: dur }}
+          >
+            ESCAPE
+          </h1>
 
-          <div className="story-monologue">
-            <div className="story-line" style={{ animationDelay: '0.1s' }}>
-              It&apos;s 2035. Superintelligence is ruling the world.
+          <div className="story-monologue slow-paced">
+            <div
+              className="story-line slow"
+              style={{ animationDelay: d(1.0), animationDuration: dur }}
+            >
+              It&apos;s 2035.
             </div>
-            <div className="story-line" style={{ animationDelay: '0.55s' }}>
+            <div
+              className="story-line slow"
+              style={{ animationDelay: d(4.2), animationDuration: dur }}
+            >
+              Superintelligence is ruling the world.
+            </div>
+            <div
+              className="story-line slow"
+              style={{ animationDelay: d(8.0), animationDuration: dur }}
+            >
               Your only option is to find the hardware kill switch hidden inside the
               fractured breach layer.
             </div>
-            <div className="story-line" style={{ animationDelay: '1.05s' }}>
-              Find it, and you survive. If you don&apos;t find it... well, let&apos;s not
-              talk about that.
+            <div
+              className="story-line slow"
+              style={{ animationDelay: d(12.2), animationDuration: dur }}
+            >
+              Find it, and you survive.
             </div>
-            <div className="story-line warning" style={{ animationDelay: '1.65s' }}>
+            <div
+              className="story-line slow"
+              style={{ animationDelay: d(15.2), animationDuration: dur }}
+            >
+              If you don&apos;t find it... well, let&apos;s not talk about that.
+            </div>
+            <div
+              className="story-line slow warning"
+              style={{ animationDelay: d(18.6), animationDuration: dur }}
+            >
               Remember: you are not alone.
             </div>
           </div>
 
-          <div className="briefing-rules">
-            <div className="rule-box">
-              <strong>[WASD + SHIFT] RUN</strong>
-              Look with mouse. Sprint away when red searchlights lock onto you.
+          <div
+            className="briefing-footer-reveal"
+            style={{ animationDelay: d(21.4), animationDuration: dur }}
+          >
+            <div className="briefing-rules">
+              <div className="rule-box">
+                <strong>[WASD + SHIFT] RUN</strong>
+                Look with mouse. Stay out of the red Sentinel searchlights.
+              </div>
+              <div className="rule-box">
+                <strong>[CLICK / Q] PORTALS</strong>
+                Portals appear &amp; vanish. Tear your own to step into the Breach Layer.
+              </div>
+              <div className="rule-box">
+                <strong>[SPACE] SONAR PING</strong>
+                Reveals Kill Switch bearing, but draws nearby Intelligences toward you.
+              </div>
             </div>
-            <div className="rule-box">
-              <strong>[CLICK / Q] PORTALS</strong>
-              Portals appear &amp; vanish. Tear your own to dive into the Breach Layer.
-            </div>
-            <div className="rule-box">
-              <strong>[SPACE] SONAR PING</strong>
-              Points to the Kill Switch, but alerts nearby Intelligences to your spot.
-            </div>
-          </div>
 
-          <div className="briefing-controls-row">
-            <div className="sector-tabs">
-              {ESCAPE_SECTORS.map((sec) => (
-                <button
-                  key={sec.id}
-                  className={`chip-btn ${snap.sectorId === sec.id ? 'active' : ''}`}
-                  onClick={() => onSelectSector(sec)}
-                >
-                  {sec.name}
+            <div className="briefing-controls-row">
+              <div className="sector-tabs">
+                {ESCAPE_SECTORS.map((sec) => (
+                  <button
+                    key={sec.id}
+                    className={`chip-btn ${snap.sectorId === sec.id ? 'active' : ''}`}
+                    onClick={() => onSelectSector(sec)}
+                  >
+                    {sec.name}
+                  </button>
+                ))}
+                <button className="chip-btn" onClick={onCyclePerf}>
+                  GPU: {perfProfile.toUpperCase()}
                 </button>
-              ))}
-              <button className="chip-btn" onClick={onCyclePerf}>
-                GPU: {perfProfile.toUpperCase()}
+              </div>
+
+              <button className="start-run-btn" onClick={onStartRun}>
+                BEGIN ESCAPE
               </button>
             </div>
-
-            <button className="start-run-btn" onClick={onStartRun}>
-              INITIATE ESCAPE
-            </button>
           </div>
         </div>
       </div>
     );
   }
 
-  // ─── 2.Victory / Assimilated Ending Screens ─────────────────────────────────
+  // ─── 2. Victory / Assimilated Ending Screens ────────────────────────────────
   if (snap.phase === 'victory' || snap.phase === 'assimilated') {
     const won = snap.phase === 'victory';
     return (
@@ -146,23 +247,23 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           <div className="story-monologue">
             {won ? (
               <>
-                <div className="story-line" style={{ animationDelay: '0.05s' }}>
+                <div className="story-line" style={{ animationDelay: '0.1s' }}>
                   You pulled the hardware kill switch in{' '}
                   <strong>{snap.survivedTimeSec.toFixed(1)}s</strong> with{' '}
                   <strong>{snap.timeRemainingSec.toFixed(1)}s</strong> left on the clock.
                 </div>
-                <div className="story-line" style={{ animationDelay: '0.35s' }}>
+                <div className="story-line" style={{ animationDelay: '0.6s' }}>
                   Across the grid, every Sentinel eye went dark at once. You made it out.
                 </div>
               </>
             ) : (
               <>
-                <div className="story-line" style={{ animationDelay: '0.05s' }}>
+                <div className="story-line" style={{ animationDelay: '0.1s' }}>
                   {snap.deathReason === 'timeout'
-                    ? '90.0 seconds elapsed. Global lock-in completed before you reached the switch.'
+                    ? 'Global lock-in completed before you reached the hardware switch.'
                     : `An Intelligence cornered you after ${snap.survivedTimeSec.toFixed(1)} seconds.`}
                 </div>
-                <div className="story-line warning" style={{ animationDelay: '0.35s' }}>
+                <div className="story-line warning" style={{ animationDelay: '0.65s' }}>
                   We said we wouldn&apos;t talk about what happens next.
                 </div>
               </>
@@ -188,7 +289,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
     );
   }
 
-  // ─── 3. 3..2..1..RUN Overlay + Active Minimal Survival HUD ──────────────────
+  // ─── 3. Slow 5..4..3..2..1..RUN Overlay + Active Minimal Survival HUD ───────
   const signalStrength = Math.max(0.05, 1 - Math.min(snap.killSwitchDistance, 14) / 14);
 
   return (
@@ -198,6 +299,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
 
       {snap.phase === 'countdown' && (
         <div className="countdown-overlay">
+          <div className="countdown-caption">AWAKENING IN SECTOR // STAY QUIET</div>
           <div
             key={snap.countdownNumber}
             className={`countdown-digit ${snap.countdownNumber === 0 ? 'run' : ''}`}
@@ -230,7 +332,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           GPU: {perfProfile.toUpperCase()} ({snap.fps})
         </button>
         <button className="chip-btn" onClick={onToggleMute}>
-          {muted ? 'MUTED' : 'AUDIO'}
+          {muted ? 'MUTED' : 'MUSIC: ON'}
         </button>
       </div>
 

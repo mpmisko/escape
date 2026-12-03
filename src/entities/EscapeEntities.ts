@@ -190,11 +190,11 @@ export class HunterSwarm {
   spawnForRun(arenaCenter: THREE.Vector3, floorY: number, killSwitchPos: THREE.Vector3): void {
     this.clear();
 
-    // Hunter 1: Patrols Surface Grid (Dim 0)
+    // Hunter 1: Patrols far end of Surface Grid (Dim 0) so the opening starts eerily quiet
     this.createUnit(
       'ARCHITECT-01',
       0,
-      new THREE.Vector3(arenaCenter.x - 6.8, floorY, arenaCenter.z - 5.8),
+      new THREE.Vector3(arenaCenter.x - 8.8, floorY, arenaCenter.z - 8.4),
       arenaCenter
     );
 
@@ -202,15 +202,15 @@ export class HunterSwarm {
     this.createUnit(
       'ARCHITECT-02',
       1,
-      killSwitchPos.clone().add(new THREE.Vector3(3.2, 0, -2.5)),
+      killSwitchPos.clone().add(new THREE.Vector3(4.2, 0, -3.5)),
       arenaCenter
     );
 
-    // Hunter 3: Flanks Surface Grid (Dim 0)
+    // Hunter 3: Far flank of Surface Grid (Dim 0)
     this.createUnit(
       'ARCHITECT-03',
       0,
-      new THREE.Vector3(arenaCenter.x + 7.2, floorY, arenaCenter.z - 4.4),
+      new THREE.Vector3(arenaCenter.x + 9.2, floorY, arenaCenter.z - 7.8),
       arenaCenter
     );
   }
@@ -330,6 +330,7 @@ export class HunterSwarm {
   update(params: {
     dt: number;
     elapsed: number;
+    survivedTime: number;
     playerPos: THREE.Vector3;
     playerDim: 0 | 1;
     arenaCenter: THREE.Vector3;
@@ -345,6 +346,7 @@ export class HunterSwarm {
     const {
       dt,
       elapsed,
+      survivedTime,
       playerPos,
       playerDim,
       arenaCenter,
@@ -353,6 +355,9 @@ export class HunterSwarm {
       onNewLockOn,
       onCatchPlayer,
     } = params;
+
+    // Slow-burn dread ramp over the first 16 seconds of the run
+    const graceRamp = THREE.MathUtils.clamp(survivedTime / 16.0, 0.35, 1.0);
 
     let nearestDist = Infinity;
     let nearestDir: THREE.Vector3 | null = null;
@@ -380,9 +385,10 @@ export class HunterSwarm {
           u.waypoint.copy(this.pickWaypoint(arenaCenter, floorY));
         }
       } else {
-        // Detection check: inside 70-deg searchlight cone (< 9.8m), or close proximity (< 3.7m), or pulling Kill Switch
-        const spottedInCone = dist2D < 9.8 && cosAngle > 0.54;
-        const heardClose = dist2D < 3.7;
+        // Detection check scales up from quiet opening into full hunt
+        const sightRange = 5.5 + graceRamp * 4.3;
+        const spottedInCone = dist2D < sightRange && cosAngle > 0.56;
+        const heardClose = dist2D < 2.4 + graceRamp * 1.3;
         if (spottedInCone || heardClose || severingKillSwitch) {
           u.state = 'chase';
           if (prevState !== 'chase') {
@@ -395,17 +401,17 @@ export class HunterSwarm {
         }
       }
 
-      // Movement & Steering
+      // Movement & Steering (eerie slow glide at start -> relentless pursuit)
       let desiredTarget = u.waypoint;
-      let speed = 2.25;
+      let speed = 1.45 + graceRamp * 0.85;
 
       if (u.state === 'chase' && sameDim) {
         desiredTarget = playerPos;
-        speed = severingKillSwitch ? 4.85 : 4.35;
+        speed = severingKillSwitch ? 4.85 : 3.65 + graceRamp * 0.75;
         anyLocked = true;
       } else if (u.state === 'alert') {
         desiredTarget = u.alertTarget;
-        speed = 3.6;
+        speed = 2.8 + graceRamp * 0.85;
         u.alertTimer -= dt;
         if (u.alertTimer <= 0 || u.position.distanceTo(u.alertTarget) < 1.1) {
           u.state = 'patrol';

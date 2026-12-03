@@ -53,7 +53,8 @@ export interface EscapeHudSnapshot {
   deathReason: 'hunter' | 'timeout' | null;
 }
 
-const TOTAL_SURVIVAL_SECONDS = 90.0;
+const TOTAL_SURVIVAL_SECONDS = 105.0;
+const COUNTDOWN_TOTAL_SECONDS = 7.2; // Slow, dread-soaked 5..4..3..2..1..RUN (~1.35s per beat)
 const RIFT_COOLDOWN_SECONDS = 10.5;
 const SONAR_COOLDOWN_SECONDS = 7.0;
 
@@ -356,7 +357,7 @@ export class EscapeEngine {
 
   // ─── Start / Restart Survival Run ───────────────────────────────────────────
   initiateCountdown(): void {
-    this.audio.unlock();
+    this.audio.startEerieMusic();
     this.portals.clearAll();
     this.inBreachLayer = false;
     this.entityCtx.playerDim.value = 0;
@@ -372,39 +373,40 @@ export class EscapeEngine {
     this.neuralIntegrity = 2;
     this.deathReason = null;
     this.damageFlash = 0;
-    this.panicLevel = 0.15;
+    this.panicLevel = 0.05;
 
     this.controller.enabled = false;
     this.controller.resetForArena(this.spawnPos, this.arenaCenter);
+    this.controller.pitch = -0.36; // Start looking down at the cobblestones, slowly lifting eyes!
     this.controller.requestLock();
 
     const ksPos = this.killSwitch.placeRandomly(this.arenaCenter, this.spawnPos.y);
     this.hunters.spawnForRun(this.arenaCenter, this.spawnPos.y, ksPos);
 
-    // Spawn one eerie flickering rift down the street during the 3..2..1 countdown!
+    // Spawn one distant eerie flickering rift down the street during the slow wake-up countdown
     this.portals.spawnPortal({
       position: new THREE.Vector3(
         this.arenaCenter.x,
         this.spawnPos.y,
-        this.arenaCenter.z + 1.0
+        this.arenaCenter.z - 0.5
       ),
-      radius: 1.45,
+      radius: 1.4,
       hue: 0.97,
-      ttlSeconds: 13.5,
+      ttlSeconds: 18.0,
     });
     this.syncMasksNow();
 
     this.phase = 'countdown';
-    this.countdownTimer = 3.2;
-    this.lastCountdownInt = 4;
+    this.countdownTimer = COUNTDOWN_TOTAL_SECONDS;
+    this.lastCountdownInt = 99;
   }
 
   private beginActivePlay(): void {
     this.phase = 'playing';
     this.controller.enabled = true;
     const elapsed = this.timer.getElapsed();
-    this.nextWildPortalAt = elapsed + 3.2;
-    this.nextHunterPhaseBreachAt = elapsed + 19.0;
+    this.nextWildPortalAt = elapsed + 6.5;
+    this.nextHunterPhaseBreachAt = elapsed + 24.0;
     this.audio.startRunLoops();
   }
 
@@ -577,22 +579,32 @@ export class EscapeEngine {
     const dt = Math.min(this.timer.getDelta(), 0.05);
     const elapsed = this.timer.getElapsed();
 
-    // Subtle atmospheric drift on briefing screen before starting
+    // Ultra-slow haunting camera drift on briefing screen
     if (this.phase === 'briefing') {
       this.camera.position.set(
-        this.spawnPos.x + Math.sin(elapsed * 0.28) * 0.55,
-        this.spawnPos.y + 0.1,
-        this.spawnPos.z + Math.cos(elapsed * 0.22) * 0.35
+        this.spawnPos.x + Math.sin(elapsed * 0.12) * 0.45,
+        this.spawnPos.y + 0.08,
+        this.spawnPos.z + Math.cos(elapsed * 0.1) * 0.3
       );
       this.camera.lookAt(this.arenaCenter);
     } else if (this.phase === 'countdown') {
       this.countdownTimer -= dt;
-      const ceilNum = Math.max(0, Math.ceil(this.countdownTimer - 0.25));
-      if (ceilNum !== this.lastCountdownInt) {
-        this.lastCountdownInt = ceilNum;
-        this.audio.playCountdownTick(ceilNum);
+      // Map 7.2s -> 5, 4, 3, 2, 1, 0 ("RUN.") at ~1.3s per beat
+      const beatVal = Math.max(0, Math.ceil((this.countdownTimer - 0.7) / 1.3));
+      if (beatVal !== this.lastCountdownInt) {
+        this.lastCountdownInt = beatVal;
+        this.audio.playCountdownTick(beatVal);
       }
+      // Slowly lift eyes from cobblestones (-0.36) up to street horizon (-0.02)
+      const wakeProgress = THREE.MathUtils.clamp(
+        1 - this.countdownTimer / COUNTDOWN_TOTAL_SECONDS,
+        0,
+        1
+      );
+      const eased = 1 - Math.pow(1 - wakeProgress, 2.2);
+      this.controller.pitch = THREE.MathUtils.lerp(-0.36, -0.02, eased);
       this.controller.update(dt);
+
       if (this.countdownTimer <= 0) {
         this.beginActivePlay();
       }
@@ -822,6 +834,7 @@ export class EscapeEngine {
     const hunterStats = this.hunters.update({
       dt,
       elapsed,
+      survivedTime: this.survivedTime,
       playerPos: this.controller.position,
       playerDim,
       arenaCenter: this.arenaCenter,
@@ -932,7 +945,7 @@ export class EscapeEngine {
 
     this.onHudUpdate({
       phase: this.phase,
-      countdownNumber: Math.max(0, Math.ceil(this.countdownTimer - 0.25)),
+      countdownNumber: Math.max(0, Math.ceil((this.countdownTimer - 0.7) / 1.3)),
       timeRemainingSec: this.timeRemaining,
       survivedTimeSec: this.survivedTime,
       inBreachLayer: this.inBreachLayer,
