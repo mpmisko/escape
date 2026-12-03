@@ -10,6 +10,7 @@ export interface EscapeHudProps {
   onPlayStorySting: () => void;
   onStartRun: () => void;
   onSelectSector: (sector: EscapeSector) => void;
+  onRandomSector: () => void;
   onCyclePerf: () => void;
   onToggleMute: () => void;
   onTriggerRift: () => void;
@@ -48,6 +49,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
   onPlayStorySting,
   onStartRun,
   onSelectSector,
+  onRandomSector,
   onCyclePerf,
   onToggleMute,
   onTriggerRift,
@@ -72,7 +74,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
     setTransmissionOpened(true);
   };
 
-  // ─── 1. Cold-Open 2035 Slow-Burn Story Briefing ─────────────────────────────
+  // ─── 1. Cold-Open 2035 Slow-Burn Story Briefing + All 15 Maps Picker ────────
   if (snap.phase === 'briefing') {
     if (!transmissionOpened) {
       return (
@@ -88,7 +90,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           <div className="gate-box">
             <div className="gate-eyebrow">
               <span className="rec-dot" />
-              INTERCEPTED TRANSMISSION // LONDON, 2035
+              INTERCEPTED TRANSMISSION // YEAR 2035
             </div>
             <h1 className="game-title gate-title">ESCAPE</h1>
             <button className="gate-enter-btn" onClick={handleOpenTransmission}>
@@ -96,8 +98,8 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
             </button>
             <div className="gate-sub">
               {snap.worldReady
-                ? '3 LONDON MAPS LINKED // HEADPHONES RECOMMENDED'
-                : 'LINKING 3 LONDON REALITY SCANS // HEADPHONES RECOMMENDED'}
+                ? '15 REAL-WORLD LOCATIONS LINKED // HEADPHONES RECOMMENDED'
+                : 'STREAMING 3D REALITY SCANS // HEADPHONES RECOMMENDED'}
             </div>
           </div>
         </div>
@@ -113,11 +115,11 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           <div className="rec-header">
             <span>
               <span className="rec-dot" />
-              ENCRYPTED FEED // YEAR 2035
+              ENCRYPTED FEED // 15 SECTORS LINKED
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <span>
-                {snap.worldReady ? '3 SECTORS ONLINE' : 'STREAMING SECTORS...'}
+                {snap.worldReady ? `PREVIEW: ${snap.activeMapName}` : 'STREAMING...'}
               </span>
               {!introSkipped && (
                 <button
@@ -157,8 +159,8 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
               className="story-line slow"
               style={{ animationDelay: d(8.0), animationDuration: dur }}
             >
-              Your only option is to find the hardware breach switch — hidden on one of
-              three connected maps in London.
+              Your only option is to find the hardware breach switch — hidden across a
+              shifting network of 15 real-world locations.
             </div>
             <div
               className="story-line slow"
@@ -187,40 +189,62 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
             <div className="briefing-rules">
               <div className="rule-box">
                 <strong>1. PORTALS TELEPORT MAPS</strong>
-                Walk into glowing portals (or press <b>[Q / CLICK]</b>) to jump between{' '}
-                <b>Seven Dials</b>, <b>Brick Lane</b>, and <b>Shoreditch</b>.
+                Walk into glowing portals (or press <b>[Q / CLICK]</b>) to travel between
+                streets, abbey ruins, reservoirs &amp; halls.
               </div>
               <div className="rule-box">
-                <strong>2. CHECK WHICH MAP HAS IT</strong>
-                The Breach Switch can spawn on <b>any map</b>. Check the top 3-Map Scanner
-                or press <b>[SPACE] Sonar</b>.
+                <strong>2. SCAN THE 5-MAP NETWORK</strong>
+                Each run links 5 maps from all 15 locations. Watch the top scanner or
+                press <b>[SPACE] Sonar</b> to find the switch&apos;s map.
               </div>
               <div className="rule-box">
                 <strong>3. EVADE &amp; HOLD [E]</strong>
-                Sprint with <b>[WASD + SHIFT]</b> to dodge red searchlights. Hold{' '}
+                Sprint with <b>[WASD + SHIFT]</b> to dodge Sentinel beams. Hold{' '}
                 <b>[E]</b> at the golden switch to win.
               </div>
             </div>
 
-            <div className="briefing-controls-row">
-              <div className="sector-tabs">
-                <span className="start-map-label">START IN:</span>
-                {ESCAPE_SECTORS.map((sec) => (
-                  <button
-                    key={sec.id}
-                    className={`chip-btn ${
-                      snap.startingSectorId === sec.id ? 'active' : ''
-                    }`}
-                    onClick={() => onSelectSector(sec)}
-                  >
-                    {sec.name}
+            {/* All 15 Official Blurry Maps Selector */}
+            <div className="all-maps-picker">
+              <div className="picker-header">
+                <span>SELECT STARTING LOCATION ({ESCAPE_SECTORS.length} MAPS):</span>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button className="chip-btn" onClick={onRandomSector}>
+                    RANDOM START
                   </button>
-                ))}
-                <button className="chip-btn" onClick={onCyclePerf}>
-                  GPU: {perfProfile.toUpperCase()}
-                </button>
+                  <button className="chip-btn" onClick={onCyclePerf}>
+                    GPU: {perfProfile.toUpperCase()}
+                  </button>
+                </div>
               </div>
+              <div className="maps-grid">
+                {ESCAPE_SECTORS.map((sec) => {
+                  const selected = snap.startingSectorId === sec.id;
+                  return (
+                    <button
+                      key={sec.id}
+                      className={`map-choice-btn ${selected ? 'active' : ''}`}
+                      style={
+                        selected ? { borderColor: sec.accentHex } : undefined
+                      }
+                      onClick={() => onSelectSector(sec)}
+                    >
+                      <span
+                        className="map-choice-dot"
+                        style={{ background: sec.accentHex }}
+                      />
+                      <span className="map-choice-name">{sec.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
+            <div className="briefing-action-bar">
+              <span className="selected-map-meta">
+                STARTING IN <b>{snap.activeMapName}</b> ({snap.activeMapLocation}) + 4
+                LINKED PORTAL MAPS
+              </span>
               <button className="start-run-btn" onClick={onStartRun}>
                 BEGIN ESCAPE
               </button>
@@ -242,7 +266,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
               <span className="rec-dot" />
               {won ? 'CORE OFFLINE // 2035' : 'TRANSMISSION TERMINATED'}
             </span>
-            <span>MAP JUMPS: {snap.portalsShifted}</span>
+            <span>PORTALS CROSSED: {snap.portalsShifted}</span>
           </div>
 
           <h1
@@ -260,7 +284,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
                   and pulled it in <strong>{snap.survivedTimeSec.toFixed(1)}s</strong>.
                 </div>
                 <div className="story-line" style={{ animationDelay: '0.6s' }}>
-                  Across all three London sectors, every Sentinel eye went dark at once.
+                  Across every connected sector, all Sentinel eyes went dark at once.
                 </div>
               </>
             ) : (
@@ -279,10 +303,13 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
             )}
           </div>
 
-          <div className="briefing-controls-row">
-            <div className="sector-tabs">
+          <div className="briefing-action-bar">
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button className="chip-btn active" onClick={onShareResult}>
                 DARE A FRIEND (COPY LINK)
+              </button>
+              <button className="chip-btn" onClick={onRandomSector}>
+                NEW RANDOM START MAP
               </button>
               <button className="chip-btn" onClick={onCyclePerf}>
                 GPU: {perfProfile.toUpperCase()}
@@ -290,7 +317,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
             </div>
 
             <button className="start-run-btn" onClick={onStartRun}>
-              {won ? 'PLAY AGAIN' : 'TRY AGAIN'}
+              {won ? 'NEW 5-MAP RUN' : 'TRY AGAIN'}
             </button>
           </div>
         </div>
@@ -298,55 +325,52 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
     );
   }
 
-  // ─── 3. Active Multi-Map Survival HUD + 3D Floating Portal Markers ──────────
+  // ─── 3. Active Survival HUD + Sleek Translucent Pill Portal Labels ──────────
   const signalStrength = snap.breachOnCurrentMap
     ? Math.max(0.12, 1 - Math.min(snap.killSwitchDistance, 14) / 14)
     : 0;
+
+  const visitedLookup = new Map(snap.runMaps.map((m) => [m.index, m.visited]));
 
   return (
     <>
       <div className="crt-scanlines" />
       <div className="center-reticle" />
 
-      {/* 3D-Projected Floating Labels Right Over Every Visible Portal! */}
+      {/* Sleek Glass Capsule Labels Floating Above Visible Portals */}
       <div className="portal-markers-layer">
         {snap.portalMarkers.map((m) => {
           const isKnownSwitchMap =
             snap.breachMapDiscovered && m.targetMapIndex === snap.breachMapIndex;
-          const isUnvisited = !snap.visitedMaps[m.targetMapIndex];
-
-          let statusTag = 'CLEARED MAP';
-          if (isKnownSwitchMap) statusTag = '⚡ BREACH SWITCH HERE!';
-          else if (isUnvisited) statusTag = 'UNSEARCHED MAP';
+          const isVisited = visitedLookup.get(m.targetMapIndex) ?? false;
 
           return (
             <div
               key={m.id}
-              className={`portal-marker ${isKnownSwitchMap ? 'priority' : ''} ${
+              className={`portal-pill ${isKnownSwitchMap ? 'priority' : ''} ${
                 m.collapsing ? 'collapsing' : ''
               }`}
               style={{
                 left: `${(m.screenX * 100).toFixed(2)}%`,
                 top: `${(m.screenY * 100).toFixed(2)}%`,
-                borderColor: m.accentHex,
+                borderColor: isKnownSwitchMap ? '#ffbe0b' : `${m.accentHex}88`,
               }}
             >
-              <div
-                className="portal-marker-status"
+              <span
+                className="portal-pill-dot"
                 style={{
-                  color: isKnownSwitchMap ? '#ffbe0b' : m.accentHex,
+                  background: isKnownSwitchMap ? '#ffbe0b' : m.accentHex,
+                  boxShadow: `0 0 8px ${isKnownSwitchMap ? '#ffbe0b' : m.accentHex}`,
                 }}
-              >
-                {statusTag}
-              </div>
-              <div className="portal-marker-title">
-                PORTAL &rarr; {m.targetMapName}
-              </div>
-              <div className="portal-marker-action">
-                {m.collapsing
-                  ? 'CLOSING SOON!'
-                  : `WALK IN TO TRANSPORT · ${m.distance.toFixed(1)}m`}
-              </div>
+              />
+              <span className="portal-pill-dest">&rarr; {m.targetMapName}</span>
+              <span className="portal-pill-meta">
+                {isKnownSwitchMap
+                  ? '⚡ SWITCH'
+                  : !isVisited
+                  ? `NEW · ${m.distance.toFixed(0)}m`
+                  : `${m.distance.toFixed(0)}m`}
+              </span>
             </div>
           );
         })}
@@ -355,7 +379,8 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
       {snap.phase === 'countdown' && (
         <div className="countdown-overlay">
           <div className="countdown-caption">
-            STARTING IN {snap.activeMapName} // WALK INTO PORTALS TO TRAVEL BETWEEN MAPS
+            {snap.activeMapName} ({snap.activeMapLocation}) // WALK INTO PORTALS TO
+            TRAVEL MAPS
           </div>
           <div
             key={snap.countdownNumber}
@@ -366,7 +391,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         </div>
       )}
 
-      {/* Top Center: Clock + 3-Map Network Bar + Crystal-Clear Objective Banner */}
+      {/* Top Center: Clock + 5-Map Run Network + Objective Guidance */}
       <div className="hud-top-center">
         <div
           className={`survival-clock ${snap.timeRemainingSec < 20 ? 'urgent' : ''}`}
@@ -374,30 +399,28 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           {formatClock(snap.timeRemainingSec)}
         </div>
 
-        {/* Visual 3-Map Network Tracker */}
         <div className="map-network-bar">
-          {ESCAPE_SECTORS.map((sec) => {
-            const isHere = snap.activeMapIndex === sec.index;
-            const visited = snap.visitedMaps[sec.index];
+          {snap.runMaps.map((node) => {
+            const isHere = snap.activeMapIndex === node.index;
             const knownSwitch =
-              snap.breachMapDiscovered && snap.breachMapIndex === sec.index;
-            const cleared = visited && snap.breachMapIndex !== sec.index;
+              snap.breachMapDiscovered && snap.breachMapIndex === node.index;
+            const cleared = node.visited && snap.breachMapIndex !== node.index;
 
             return (
               <div
-                key={sec.id}
+                key={node.id}
                 className={`map-node-pill ${isHere ? 'current' : ''} ${
                   knownSwitch ? 'has-switch' : ''
                 } ${cleared && !isHere ? 'cleared' : ''}`}
-                style={isHere ? { borderColor: sec.accentHex } : undefined}
+                style={isHere ? { borderColor: node.accentHex } : undefined}
               >
-                <span className="map-node-name">{sec.name}</span>
+                <span className="map-node-name">{node.name}</span>
                 <span className="map-node-tag">
                   {knownSwitch
                     ? '⚡ SWITCH'
                     : cleared
                     ? isHere
-                      ? '● HERE (NO SWITCH)'
+                      ? '● HERE (CLEAR)'
                       : '✗ CLEAR'
                     : isHere
                     ? '● HERE'
@@ -408,7 +431,6 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           })}
         </div>
 
-        {/* Plain-English Objective Guidance */}
         <div
           className={`layer-badge ${
             snap.breachOnCurrentMap ? 'breach-found' : 'need-portal'
@@ -417,8 +439,8 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           {snap.breachOnCurrentMap
             ? `⚡ BREACH SWITCH IS IN ${snap.activeMapName}! FOLLOW SIGNAL OR PRESS [SPACE] SONAR`
             : snap.breachMapDiscovered
-            ? `✗ NO SWITCH HERE — WALK INTO A ${snap.breachMapName} PORTAL (OR PRESS [Q])`
-            : `✗ NO SWITCH IN ${snap.activeMapName} — WALK INTO ANY PORTAL TO CHECK ANOTHER MAP`}
+            ? `✗ NOT HERE — ENTER A ${snap.breachMapName} PORTAL (OR PRESS [Q] TO OPEN ONE)`
+            : `✗ NO SWITCH IN ${snap.activeMapName} — WALK INTO A PORTAL TO SEARCH ANOTHER MAP`}
         </div>
 
         {snap.hunterLocked && (
@@ -428,7 +450,6 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         )}
       </div>
 
-      {/* Arrival Callout Banner when transporting to a new map */}
       {snap.arrivalBanner && snap.phase === 'playing' && (
         <div
           className={`arrival-banner ${
@@ -440,7 +461,6 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         </div>
       )}
 
-      {/* Tiny Top-Right Utility Pills */}
       <div className="hud-top-right">
         <button className="chip-btn" onClick={onCyclePerf}>
           GPU: {perfProfile.toUpperCase()} ({snap.fps})
@@ -450,7 +470,6 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         </button>
       </div>
 
-      {/* Active Sonar Bearing Ring */}
       {snap.sonarRevealRemaining > 0 && (
         <div className="sonar-compass">
           <div
@@ -463,7 +482,6 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         </div>
       )}
 
-      {/* Hold [E] Breach Switch Climax Prompt */}
       {snap.canInteractKillSwitch && (
         <div
           className="killswitch-prompt"
@@ -487,7 +505,6 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         <div className="trauma-banner">NEURAL TRAUMA — NEXT CONTACT IS FATAL</div>
       )}
 
-      {/* Bottom Left: Breach Switch Proximity & Sprint Stamina */}
       <div className="hud-bottom-left">
         <div>
           <div className="widget-row">
@@ -522,11 +539,10 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         </div>
       </div>
 
-      {/* Bottom Right: Smart Portal Spawner & Multi-Map Sonar */}
       <div className="hud-bottom-right">
         <div onClick={onTriggerRift} style={{ cursor: 'pointer' }}>
           <div className="widget-row">
-            <span>[CLICK / Q] PORTAL &rarr; {snap.nextPortalTargetName}</span>
+            <span>[CLICK / Q] &rarr; {snap.nextPortalTargetName}</span>
             <strong
               style={{
                 color: snap.riftCharge >= 0.999 ? 'var(--cyan)' : 'var(--ash)',

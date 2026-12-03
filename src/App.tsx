@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { EscapeAudio } from './audio/EscapeAudio';
-import type { EscapeSector } from './data/sectors';
+import { ESCAPE_SECTORS, type EscapeSector } from './data/sectors';
 import {
   EscapeEngine,
   type EscapeHudSnapshot,
@@ -11,20 +11,27 @@ import { EscapeHud } from './ui/EscapeHud';
 const INITIAL_SNAP: EscapeHudSnapshot = {
   phase: 'briefing',
   countdownNumber: 5,
-  timeRemainingSec: 115,
+  timeRemainingSec: 135,
   survivedTimeSec: 0,
 
   startingSectorId: 'seven-dials',
+  runMaps: ESCAPE_SECTORS.slice(0, 5).map((s, idx) => ({
+    index: s.index,
+    id: s.id,
+    name: s.name,
+    accentHex: s.accentHex,
+    visited: idx === 0,
+  })),
   activeMapIndex: 0,
   activeMapName: 'SEVEN DIALS',
+  activeMapLocation: 'COVENT GARDEN · LONDON',
   activeMapAccent: '#ffab00',
   breachOnCurrentMap: false,
   breachMapDiscovered: false,
   breachMapIndex: 1,
-  breachMapName: 'BRICK LANE',
-  visitedMaps: [true, false, false],
+  breachMapName: 'LESNES ABBEY',
   portalMarkers: [],
-  nextPortalTargetName: 'BRICK LANE',
+  nextPortalTargetName: 'LESNES ABBEY',
   arrivalBanner: null,
 
   stamina: 1,
@@ -59,7 +66,7 @@ export const App: React.FC = () => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2800);
+    }, 2600);
   };
 
   useEffect(() => {
@@ -93,16 +100,21 @@ export const App: React.FC = () => {
     showToast(`START MAP: ${sector.name}`);
   };
 
+  const handleRandomStartSector = () => {
+    const pick = engineRef.current?.selectRandomStartSector();
+    if (pick) showToast(`RANDOM START: ${pick.name}`);
+  };
+
   const handleShareResult = async () => {
     const url = window.location.origin + window.location.pathname;
     const text =
       snap.phase === 'victory'
-        ? `It's 2035. I jumped ${snap.portalsShifted} portals across London and pulled the Kill Switch in ${snap.survivedTimeSec.toFixed(
+        ? `It's 2035. I jumped ${snap.portalsShifted} portals across real-world streets and pulled the Breach Switch in ${snap.breachMapName} (${snap.survivedTimeSec.toFixed(
             1
-          )}s. Think you can survive? ${url}`
-        : `It's 2035. The Superintelligence got me in ${snap.activeMapName} after ${snap.survivedTimeSec.toFixed(
+          )}s). Can you survive? ${url}`
+        : `It's 2035. The Superintelligence caught me in ${snap.activeMapName} after ${snap.survivedTimeSec.toFixed(
             1
-          )}s. Find the Kill Switch: ${url}`;
+          )}s. Find the Breach Switch: ${url}`;
     try {
       await navigator.clipboard.writeText(text);
       showToast('CHALLENGE COPIED TO CLIPBOARD');
@@ -123,6 +135,7 @@ export const App: React.FC = () => {
         onPlayStorySting={() => audioRef.current?.playStorySting()}
         onStartRun={() => engineRef.current?.initiateCountdown()}
         onSelectSector={handleSelectSector}
+        onRandomSector={handleRandomStartSector}
         onCyclePerf={handleCyclePerf}
         onToggleMute={() => {
           const next = audioRef.current?.toggleMute() ?? false;

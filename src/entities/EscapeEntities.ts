@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import type { MapIndex } from '../data/sectors';
 import { MAX_SHADER_PORTALS } from '../shaders/riftComposite.glsl';
 
-export type MapIndex = 0 | 1 | 2;
+export type { MapIndex };
 
 const ENTITY_VERT = /* glsl */ `
 varying vec3 vWorldPos;
@@ -203,12 +204,12 @@ export class HunterSwarm {
   }
 
   /**
-   * Spawns 1 Sentinel patrolling each of the 3 London maps (far down the street so
-   * the start of the run feels eerily quiet), plus extra guard proximity near the Breach Switch.
+   * Spawns Sentinels patrolling across the active 5-map run network!
    */
   spawnForRun(
     arenaCenter: THREE.Vector3,
     floorY: number,
+    runMapIndices: readonly MapIndex[],
     breachMapIndex: MapIndex,
     killSwitchPos: THREE.Vector3
   ): void {
@@ -218,17 +219,19 @@ export class HunterSwarm {
       new THREE.Vector3(-8.6, 0, -8.4),
       new THREE.Vector3(8.8, 0, -7.8),
       new THREE.Vector3(-7.4, 0, -9.0),
+      new THREE.Vector3(7.9, 0, -8.6),
+      new THREE.Vector3(-8.2, 0, 7.6),
     ];
 
-    for (let m = 0 as MapIndex; m < 3; m = (m + 1) as MapIndex) {
+    runMapIndices.forEach((m, idx) => {
       const startPos =
         m === breachMapIndex
           ? killSwitchPos.clone().add(new THREE.Vector3(4.5, 0, -3.8))
-          : arenaCenter.clone().add(offsets[m]);
+          : arenaCenter.clone().add(offsets[idx % offsets.length]);
       startPos.y = floorY;
 
-      this.createUnit(`ARCHITECT-0${m + 1}`, m, startPos, arenaCenter);
-    }
+      this.createUnit(`ARCHITECT-0${idx + 1}`, m, startPos, arenaCenter);
+    });
   }
 
   private createUnit(

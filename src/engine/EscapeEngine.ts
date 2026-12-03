@@ -2,16 +2,15 @@ import * as THREE from 'three';
 import {
   GaussianSplat,
   SplatRuntime,
-  type SplatBounds,
+  type MaskOutput,
   type SplatDepthPass,
 } from '@useblurry/sdk';
 import { EscapeAudio } from '../audio/EscapeAudio';
-import { ESCAPE_SECTORS, type EscapeSector } from '../data/sectors';
+import { ESCAPE_SECTORS, type EscapeSector, type MapIndex } from '../data/sectors';
 import {
   HunterSwarm,
   KillSwitchNode,
   createSharedEntityContext,
-  type MapIndex,
   type SharedEntityUniformContext,
 } from '../entities/EscapeEntities';
 import {
@@ -20,58 +19,64 @@ import {
   RIFT_COMPOSITE_VERT,
 } from '../shaders/riftComposite.glsl';
 import { EscapeController } from './EscapeController';
-import {
-  PortalManager,
-  type MultiMapMaskSet,
-  type ProjectedPortalMarker,
-} from './PortalManager';
+import { PortalManager, type ProjectedPortalMarker } from './PortalManager';
 
 export type GamePhase = 'briefing' | 'countdown' | 'playing' | 'victory' | 'assimilated';
 export type PerformanceProfile = 'turbo' | 'balanced' | 'ultra';
 
+export interface RunMapNodeInfo {
+  index: MapIndex;
+  id: string;
+  name: string;
+  accentHex: string;
+  visited: boolean;
+}
+
 export interface EscapeHudSnapshot {
   phase: GamePhase;
-  countdownNumber: number; // 5..1, 0 ("RUN")
+  countdownNumber: number;
   timeRemainingSec: number;
   survivedTimeSec: number;
 
-  // Multi-map state
+  // 15-Map Multiverse state
   startingSectorId: string;
+  runMaps: RunMapNodeInfo[];
   activeMapIndex: MapIndex;
   activeMapName: string;
+  activeMapLocation: string;
   activeMapAccent: string;
   breachOnCurrentMap: boolean;
   breachMapDiscovered: boolean;
   breachMapIndex: MapIndex;
   breachMapName: string;
-  visitedMaps: [boolean, boolean, boolean];
   portalMarkers: ProjectedPortalMarker[];
   nextPortalTargetName: string;
   arrivalBanner: { title: string; subtitle: string; isBreachHere: boolean } | null;
 
   // Player & objective telemetry
   stamina: number;
-  riftCharge: number; // 0..1
+  riftCharge: number;
   sonarReady: boolean;
   sonarRevealRemaining: number;
   sonarBearingDeg: number;
   sonarReadoutText: string;
   killSwitchDistance: number;
   canInteractKillSwitch: boolean;
-  severProgress: number; // 0..1
+  severProgress: number;
   hunterNearestDist: number;
   hunterLocked: boolean;
-  neuralIntegrity: number; // 2 = nominal, 1 = CRITICAL, 0 = assimilated
+  neuralIntegrity: number;
   portalsShifted: number;
   worldReady: boolean;
   fps: number;
   deathReason: 'hunter' | 'timeout' | null;
 }
 
-const TOTAL_SURVIVAL_SECONDS = 115.0;
-const COUNTDOWN_TOTAL_SECONDS = 7.2; // Slow, dread-soaked 5..4..3..2..1..RUN (~1.35s per beat)
-const RIFT_COOLDOWN_SECONDS = 9.0;
+const TOTAL_SURVIVAL_SECONDS = 135.0; // 2m 15s across 5 linked maps
+const COUNTDOWN_TOTAL_SECONDS = 7.2;
+const RIFT_COOLDOWN_SECONDS = 8.0;
 const SONAR_COOLDOWN_SECONDS = 7.0;
+const MAPS_PER_RUN = 5;
 
 export class EscapeEngine {
   readonly renderer: THREE.WebGLRenderer;
@@ -92,17 +97,26 @@ export class EscapeEngine {
   private readonly postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly compositeMat: THREE.ShaderMaterial;
 
-  // All 3 real-world London maps aligned to canonical street center (0, 2.0, 0)
-  private mapSplats: Array<GaussianSplat | null> = [null, null, null];
-  private mapLoaded: [boolean, boolean, boolean] = [false, false, false];
+  // 3-Slot Splat Pool: renders active map + up to 2 portal destination maps at a time
+  // across ALL 15 Blurry maps without dividing GPU memory by 15!
+  private slots: [GaussianSplat | null, GaussianSplat | null, GaussianSplat | null] = [
+    null,
+    null,
+    null,
+  ];
+  private slotMaps: [MapIndex, MapIndex, MapIndex] = [0, 1, 2];
+  private slotReady: [boolean, boolean, boolean] = [false, false, false];
+  private readonly matScratch = new THREE.Matrix4();
+
   private readonly arenaCenter = new THREE.Vector3(0, 2.0, 0);
   private readonly spawnPos = new THREE.Vector3(0, 2.0, 4.4);
 
-  // Multi-map gameplay state
+  // Run Network (5 maps drawn from all 15 Blurry maps each run)
   private startingMapIndex: MapIndex = 0;
+  private runNetwork: MapIndex[] = [0, 1, 2, 3, 5];
   private activeMapIndex: MapIndex = 0;
   private breachMapIndex: MapIndex = 1;
-  private visitedMaps: [boolean, boolean, boolean] = [true, false, false];
+  private visitedSet = new Set<MapIndex>([0]);
   private breachMapDiscovered = false;
 
   private arrivalBanner: {
@@ -134,7 +148,7 @@ export class EscapeEngine {
 
   private nextWildPortalAt = 0;
   private nextHunterPhaseBreachAt = 0;
-  private wildTargetCycle = 0;
+  private wildPortalCounter = 0;
 
   // Post-FX state
   private readonly shockwaveOrigin = new THREE.Vector3();
@@ -144,7 +158,7 @@ export class EscapeEngine {
   private damageFlash = 0;
   private panicLevel = 0;
 
-  // Performance profile (Turbo default for smooth laptop play)
+  // Performance profile
   private perfProfile: PerformanceProfile = 'turbo';
   private depthScale = 0.3;
   private depthFrameSkip = 0;
@@ -254,7 +268,8 @@ export class EscapeEngine {
     this.postScene.add(postQuad);
 
     this.setPerformanceProfile('turbo');
-    this.preloadAllMaps();
+    this.rollRunNetwork(0);
+    this.initThreeSlotPool();
 
     this.bindInputActions();
     window.addEventListener('resize', this.handleResize);
@@ -305,10 +320,30 @@ export class EscapeEngine {
     this.manualInteractHeld = held;
   }
 
-  // ─── Multi-Map Registration & Street Alignment ──────────────────────────────
-  private preloadAllMaps(): void {
-    for (const sector of ESCAPE_SECTORS) {
-      const idx = sector.index;
+  // ─── 3-Slot Pool Across All 15 Official Blurry Maps ─────────────────────────
+  private rollRunNetwork(startIdx: MapIndex): void {
+    const pool = ESCAPE_SECTORS.map((s) => s.index).filter((i) => i !== startIdx);
+    // Fisher-Yates shuffle
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    this.runNetwork = [startIdx, ...pool.slice(0, MAPS_PER_RUN - 1)];
+  }
+
+  private applySectorTransform(splat: GaussianSplat, sector: EscapeSector): void {
+    this.matScratch.fromArray(sector.worldMatrix);
+    this.matScratch.decompose(splat.position, splat.quaternion, splat.scale);
+    splat.updateMatrixWorld(true);
+  }
+
+  private initThreeSlotPool(): void {
+    this.slotMaps = [this.runNetwork[0], this.runNetwork[1], this.runNetwork[2]];
+
+    for (let s = 0; s < 3; s++) {
+      const mapIdx = this.slotMaps[s];
+      const sector = ESCAPE_SECTORS[mapIdx];
+      const slotIndex = s;
 
       const splat = new GaussianSplat(this.runtime, {
         source: {
@@ -317,66 +352,111 @@ export class EscapeEngine {
           modelId: sector.modelId,
         },
         colorAdjustments: sector.grade,
-        revealAnimation: idx === 0,
+        revealAnimation: s === 0,
         onLoad: () => {
-          if (this.disposed) return;
-          this.mapLoaded[idx] = true;
-        },
-        onBounds: (bounds: SplatBounds | null, center: THREE.Vector3 | null) => {
-          // Ignore synchronous constructor (null, null) reset
-          if ((!bounds && !center) || this.disposed) return;
-          const handle = this.mapSplats[idx];
-          if (!handle || sector.calibratedCenter) return;
-
-          const localC = center ?? bounds?.center;
-          if (!localC) return;
-
-          // Align this map's street center to canonical arenaCenter (0, 2.0, 0)
-          handle.position.set(0, 0, 0);
-          handle.rotation.set(-Math.PI / 2, 0, 0);
-          handle.updateMatrixWorld(true);
-          const rawWorldC = localC.clone().applyMatrix4(handle.matrixWorld);
-
-          handle.position.set(
-            this.arenaCenter.x - rawWorldC.x,
-            this.arenaCenter.y - rawWorldC.y,
-            this.arenaCenter.z - rawWorldC.z
-          );
-          handle.updateMatrixWorld(true);
-          this.syncMasksNow();
+          if (!this.disposed) {
+            this.slotReady[slotIndex] = true;
+          }
         },
       });
 
-      splat.rotation.set(-Math.PI / 2, 0, 0);
-      if (sector.calibratedCenter) {
-        const [cx, cy, cz] = sector.calibratedCenter;
-        splat.position.set(
-          this.arenaCenter.x - cx,
-          this.arenaCenter.y - cy,
-          this.arenaCenter.z - cz
-        );
-      }
-      splat.visible = idx === this.activeMapIndex;
-      splat.updateMatrixWorld(true);
+      this.applySectorTransform(splat, sector);
+      splat.visible = true;
       splat.setOptions({ modelToPlace: splat.matrixWorld.clone() });
 
-      this.mapSplats[idx] = splat;
+      this.slots[s] = splat;
       this.scene.add(splat);
     }
 
     this.syncMasksNow();
   }
 
+  private assignSlotToMap(slotIdx: number, mapIdx: MapIndex): void {
+    if (this.slotMaps[slotIdx] === mapIdx) return;
+    const splat = this.slots[slotIdx];
+    if (!splat) return;
+
+    const sector = ESCAPE_SECTORS[mapIdx];
+    this.slotMaps[slotIdx] = mapIdx;
+    this.slotReady[slotIdx] = false;
+
+    this.applySectorTransform(splat, sector);
+    splat.visible = true;
+    splat.setOptions({
+      source: {
+        kind: 'blurry',
+        placeId: sector.placeId,
+        modelId: sector.modelId,
+      },
+      colorAdjustments: sector.grade,
+      revealAnimation: false,
+      modelToPlace: splat.matrixWorld.clone(),
+    });
+    this.portals.markDirty();
+  }
+
   /**
-   * Lets the player choose which London map they start in on the Briefing screen.
+   * Ensures `targetMap` is loaded in one of the 2 non-active slots so portals
+   * targeting `targetMap` render its real 3D world inside the portal aperture!
    */
+  private ensureMapInPreviewSlot(targetMap: MapIndex): void {
+    if (this.slotMaps.includes(targetMap)) return;
+
+    // Prefer a non-active slot that has NO open portals right now
+    for (let s = 0; s < 3; s++) {
+      const m = this.slotMaps[s];
+      if (m === this.activeMapIndex) continue;
+      if (!this.portals.hasOpenPortalTo(m)) {
+        this.assignSlotToMap(s, targetMap);
+        return;
+      }
+    }
+
+    // Both preview slots currently have open portals: evict portals on the first non-active slot
+    for (let s = 0; s < 3; s++) {
+      const m = this.slotMaps[s];
+      if (m === this.activeMapIndex) continue;
+      this.portals.evictPortalsTargeting(m);
+      this.assignSlotToMap(s, targetMap);
+      return;
+    }
+  }
+
+  /**
+   * Pre-warms an idle preview slot with the next unvisited map (or the Breach Switch map)
+   * so it streams in the background BEFORE the next portal even spawns!
+   */
+  private prewarmIdleSlot(): void {
+    const desiredNext = this.chooseSmartPortalTarget();
+    if (this.slotMaps.includes(desiredNext)) return;
+
+    for (let s = 0; s < 3; s++) {
+      const m = this.slotMaps[s];
+      if (m === this.activeMapIndex) continue;
+      if (!this.portals.hasOpenPortalTo(m)) {
+        this.assignSlotToMap(s, desiredNext);
+        return;
+      }
+    }
+  }
+
   loadSector(sector: EscapeSector): void {
     this.startingMapIndex = sector.index;
     if (this.phase === 'briefing') {
       this.activeMapIndex = sector.index;
+      this.rollRunNetwork(sector.index);
       this.portals.clearAll();
+      this.assignSlotToMap(0, this.runNetwork[0]);
+      this.assignSlotToMap(1, this.runNetwork[1]);
+      this.assignSlotToMap(2, this.runNetwork[2]);
       this.syncMasksNow();
     }
+  }
+
+  selectRandomStartSector(): EscapeSector {
+    const pick = ESCAPE_SECTORS[Math.floor(Math.random() * ESCAPE_SECTORS.length)];
+    this.loadSector(pick);
+    return pick;
   }
 
   // ─── Start / Restart Multi-Map Survival Run ─────────────────────────────────
@@ -384,25 +464,28 @@ export class EscapeEngine {
     this.audio.startEerieMusic();
     this.portals.clearAll();
 
+    // Roll a fresh 5-map Fracture Network from all 15 Blurry maps!
+    this.rollRunNetwork(this.startingMapIndex);
     this.activeMapIndex = this.startingMapIndex;
     this.entityCtx.playerDim.value = this.activeMapIndex;
     this.lastInsidePortalId = null;
     this.portalsShifted = 0;
 
-    // Place the Breach Mechanism (Kill Switch) on ANY of the 3 maps!
-    // (20% starting map, 40% Map B, 40% Map C so cross-map transport shines while any map is possible)
-    const otherMaps = ([0, 1, 2] as MapIndex[]).filter((m) => m !== this.startingMapIndex);
-    const roll = Math.random();
-    if (roll < 0.2) {
-      this.breachMapIndex = this.startingMapIndex;
-    } else if (roll < 0.6) {
-      this.breachMapIndex = otherMaps[0];
+    // Place the Breach Switch on ANY of the 5 linked maps in this run
+    // (15% starting map, 85% across the 4 other maps so cross-map exploration shines)
+    if (Math.random() < 0.15) {
+      this.breachMapIndex = this.runNetwork[0];
     } else {
-      this.breachMapIndex = otherMaps[1];
+      const idx = 1 + Math.floor(Math.random() * (this.runNetwork.length - 1));
+      this.breachMapIndex = this.runNetwork[idx];
     }
 
-    this.visitedMaps = [false, false, false];
-    this.visitedMaps[this.activeMapIndex] = true;
+    // Load starting map + first two portal destination maps into our 3 slots
+    this.assignSlotToMap(0, this.runNetwork[0]);
+    this.assignSlotToMap(1, this.runNetwork[1]);
+    this.assignSlotToMap(2, this.runNetwork[2]);
+
+    this.visitedSet = new Set<MapIndex>([this.activeMapIndex]);
     this.breachMapDiscovered = this.activeMapIndex === this.breachMapIndex;
     this.arrivalBanner = null;
     this.arrivalBannerTimer = 0;
@@ -420,7 +503,7 @@ export class EscapeEngine {
 
     this.controller.enabled = false;
     this.controller.resetForArena(this.spawnPos, this.arenaCenter);
-    this.controller.pitch = -0.36; // Start looking down at cobblestones, slowly lifting eyes
+    this.controller.pitch = -0.34;
     this.controller.requestLock();
 
     const ksPos = this.killSwitch.placeOnMap(
@@ -431,31 +514,31 @@ export class EscapeEngine {
     this.hunters.spawnForRun(
       this.arenaCenter,
       this.spawnPos.y,
+      this.runNetwork,
       this.breachMapIndex,
       ksPos
     );
 
-    // Spawn TWO distinct portals down the street during the awakening countdown:
-    // Left portal -> Map B, Right portal -> Map C so you literally see both other maps!
+    // Spawn two sleek event-horizon portals down the street to Map 2 & Map 3
     this.portals.spawnPortal({
       position: new THREE.Vector3(
-        this.arenaCenter.x - 2.2,
+        this.arenaCenter.x - 2.3,
         this.spawnPos.y,
-        this.arenaCenter.z + 0.4
+        this.arenaCenter.z + 0.3
       ),
-      targetMapIndex: otherMaps[0],
-      radius: 1.38,
-      ttlSeconds: 22.0,
+      targetMapIndex: this.runNetwork[1],
+      radius: 1.36,
+      ttlSeconds: 24.0,
     });
     this.portals.spawnPortal({
       position: new THREE.Vector3(
-        this.arenaCenter.x + 2.2,
+        this.arenaCenter.x + 2.3,
         this.spawnPos.y,
-        this.arenaCenter.z - 0.8
+        this.arenaCenter.z - 0.9
       ),
-      targetMapIndex: otherMaps[1],
-      radius: 1.38,
-      ttlSeconds: 25.0,
+      targetMapIndex: this.runNetwork[2],
+      radius: 1.36,
+      ttlSeconds: 27.0,
     });
     this.syncMasksNow();
 
@@ -468,8 +551,8 @@ export class EscapeEngine {
     this.phase = 'playing';
     this.controller.enabled = true;
     const elapsed = this.timer.getElapsed();
-    this.nextWildPortalAt = elapsed + 7.0;
-    this.nextHunterPhaseBreachAt = elapsed + 24.0;
+    this.nextWildPortalAt = elapsed + 7.5;
+    this.nextHunterPhaseBreachAt = elapsed + 25.0;
     this.audio.startRunLoops();
 
     this.showMapScanBanner(this.activeMapIndex, true);
@@ -481,28 +564,24 @@ export class EscapeEngine {
     this.arrivalBanner = {
       title: isStartOfRun ? `SECTOR: ${sec.name}` : `TRANSPORTED TO ${sec.name}`,
       subtitle: hasBreach
-        ? 'BREACH MECHANISM DETECTED ON THIS MAP! FOLLOW SIGNAL / [SPACE] SONAR'
-        : 'NO BREACH MECHANISM ON THIS MAP — WALK INTO A PORTAL TO SEARCH ANOTHER MAP',
+        ? 'BREACH SWITCH DETECTED ON THIS MAP! FOLLOW SIGNAL OR PRESS [SPACE] SONAR'
+        : 'NO BREACH SWITCH HERE — WALK INTO A PORTAL TO SEARCH ANOTHER MAP',
       isBreachHere: hasBreach,
     };
-    this.arrivalBannerTimer = 4.2;
+    this.arrivalBannerTimer = 4.0;
   }
 
-  /**
-   * Picks the most helpful destination map when the player tears their own portal ([CLICK / Q]):
-   * 1. If we already know which map holds the Breach Mechanism (and aren't on it), open straight there!
-   * 2. Otherwise, open to a map the player hasn't searched yet!
-   * 3. Fallback: cycle to next map.
-   */
   private chooseSmartPortalTarget(): MapIndex {
     if (this.breachMapDiscovered && this.activeMapIndex !== this.breachMapIndex) {
       return this.breachMapIndex;
     }
-    for (let i = 1; i <= 2; i++) {
-      const candidate = ((this.activeMapIndex + i) % 3) as MapIndex;
-      if (!this.visitedMaps[candidate]) return candidate;
-    }
-    return ((this.activeMapIndex + 1) % 3) as MapIndex;
+    const unvisited = this.runNetwork.find(
+      (m) => m !== this.activeMapIndex && !this.visitedSet.has(m)
+    );
+    if (unvisited !== undefined) return unvisited;
+
+    const others = this.runNetwork.filter((m) => m !== this.activeMapIndex);
+    return others[this.wildPortalCounter % others.length] ?? 0;
   }
 
   tryPlayerTearPortal(): boolean {
@@ -517,15 +596,17 @@ export class EscapeEngine {
 
     const pos = this.controller.position
       .clone()
-      .addScaledVector(forward, 2.35);
+      .addScaledVector(forward, 2.5);
     pos.y = this.spawnPos.y;
 
     const targetMap = this.chooseSmartPortalTarget();
+    this.ensureMapInPreviewSlot(targetMap);
+
     this.portals.spawnPortal({
       position: pos,
       targetMapIndex: targetMap,
-      radius: 1.48,
-      ttlSeconds: 12.5,
+      radius: 1.42,
+      ttlSeconds: 14.0,
       playerCreated: true,
     });
     this.syncMasksNow();
@@ -536,16 +617,16 @@ export class EscapeEngine {
   trySonarPing(): boolean {
     if (this.phase !== 'playing' || this.sonarCooldown > 0) return false;
     this.sonarCooldown = SONAR_COOLDOWN_SECONDS;
-    this.sonarRevealTimer = 4.8;
+    this.sonarRevealTimer = 5.0;
 
-    // Sonar triangulates across all maps — revealing which map hides the Breach Mechanism!
+    // Sonar triangulates across the run network and reveals which map holds the Breach Switch!
     this.breachMapDiscovered = true;
+    this.prewarmIdleSlot();
 
     this.shockwaveOrigin.copy(this.controller.position);
     this.shockwaveRadius = 0.2;
     this.shockwaveLife = 1.0;
 
-    // Alert Sentinels on your current map to your ping coordinates
     this.hunters.alertAllOnMap(this.activeMapIndex, this.controller.position);
     this.audio.playSonarAndHunterReply();
     return true;
@@ -609,19 +690,26 @@ export class EscapeEngine {
   }
 
   private spawnWildPortal(): void {
-    const otherMaps = ([0, 1, 2] as MapIndex[]).filter((m) => m !== this.activeMapIndex);
-    const targetMap = otherMaps[this.wildTargetCycle++ % otherMaps.length];
+    // Prefer maps already warm in our 2 preview slots, or bring in an unvisited map if a slot is free!
+    this.prewarmIdleSlot();
+    const previewCandidates = this.slotMaps.filter((m) => m !== this.activeMapIndex);
+    const unvisitedPreview = previewCandidates.find((m) => !this.visitedSet.has(m));
+    const targetMap =
+      unvisitedPreview ??
+      previewCandidates[this.wildPortalCounter++ % previewCandidates.length] ??
+      this.chooseSmartPortalTarget();
+
+    this.ensureMapInPreviewSlot(targetMap);
 
     let pos: THREE.Vector3;
-    // When spawning a portal to the Breach Switch's map, occasionally place it near the Switch!
-    if (targetMap === this.breachMapIndex && Math.random() < 0.35) {
+    if (targetMap === this.breachMapIndex && Math.random() < 0.3) {
       const jitterAngle = Math.random() * Math.PI * 2;
       pos = this.killSwitch.position
         .clone()
         .add(new THREE.Vector3(Math.cos(jitterAngle) * 1.4, 0, Math.sin(jitterAngle) * 1.4));
     } else {
       const angle = Math.random() * Math.PI * 2;
-      const dist = 2.8 + Math.random() * 6.4;
+      const dist = 2.8 + Math.random() * 6.2;
       pos = new THREE.Vector3(
         this.arenaCenter.x + Math.cos(angle) * dist,
         this.spawnPos.y,
@@ -629,42 +717,38 @@ export class EscapeEngine {
       );
     }
 
-    const shape = Math.random() < 0.22 ? 'cube' : 'sphere';
     this.portals.spawnPortal({
       position: pos,
       targetMapIndex: targetMap,
-      radius: 1.3 + Math.random() * 0.4,
-      shape,
-      ttlSeconds: 10.0 + Math.random() * 5.0,
+      radius: 1.32 + Math.random() * 0.3,
+      ttlSeconds: 12.0 + Math.random() * 5.0,
     });
+    this.syncMasksNow();
     this.audio.playPortalEvent('appear', this.stereoPanForWorldPoint(pos));
   }
 
   private syncMasksNow(): void {
-    const maskSet = this.portals.tick(
+    const masks = this.portals.tick(
       this.timer.getElapsed(),
       0,
       this.camera.position,
       this.activeMapIndex,
+      this.slotMaps,
       true
     );
-    if (maskSet) this.applyMultiMapMasks(maskSet);
+    if (masks) this.applySlotMasks(masks);
   }
 
-  private applyMultiMapMasks(maskSet: MultiMapMaskSet): void {
-    for (let m = 0; m < this.mapSplats.length; m++) {
-      const splat = this.mapSplats[m];
+  private applySlotMasks(masks: Array<MaskOutput | null>): void {
+    for (let s = 0; s < 3; s++) {
+      const splat = this.slots[s];
       if (!splat) continue;
-
-      const shouldShow = maskSet.visibleMaps[m];
-      splat.visible = shouldShow;
-      if (shouldShow) {
-        splat.updateMatrixWorld(true);
-        splat.setOptions({
-          mask: maskSet.masks[m],
-          modelToPlace: splat.matrixWorld.clone(),
-        });
-      }
+      splat.visible = true;
+      splat.updateMatrixWorld(true);
+      splat.setOptions({
+        mask: masks[s],
+        modelToPlace: splat.matrixWorld.clone(),
+      });
     }
   }
 
@@ -696,7 +780,7 @@ export class EscapeEngine {
         1
       );
       const eased = 1 - Math.pow(1 - wakeProgress, 2.2);
-      this.controller.pitch = THREE.MathUtils.lerp(-0.36, -0.02, eased);
+      this.controller.pitch = THREE.MathUtils.lerp(-0.34, -0.02, eased);
       this.controller.update(dt);
 
       if (this.countdownTimer <= 0) {
@@ -725,21 +809,22 @@ export class EscapeEngine {
       }
     }
 
-    // Update portals + 3-map CSG masks
-    const maskSet = this.portals.tick(
+    const slotMasks = this.portals.tick(
       elapsed,
       dt,
       this.camera.position,
       this.activeMapIndex,
+      this.slotMaps,
       false,
       (collapsedPos) => {
         if (this.phase === 'playing') {
           this.audio.playPortalEvent('collapse', this.stereoPanForWorldPoint(collapsedPos));
+          this.prewarmIdleSlot();
         }
       }
     );
-    if (maskSet) {
-      this.applyMultiMapMasks(maskSet);
+    if (slotMasks) {
+      this.applySlotMasks(slotMasks);
     }
 
     this.entityCtx.cameraPos.value.copy(this.camera.position);
@@ -767,7 +852,7 @@ export class EscapeEngine {
     this.renderer.setRenderTarget(null);
     this.runtime.update(this.camera, dt);
 
-    // 2. Render fractional-scale splat depth pass
+    // 2. Fractional-scale splat depth pass
     let camMoved = false;
     const elems = this.camera.matrixWorld.elements;
     for (let i = 0; i < 16; i++) {
@@ -781,7 +866,7 @@ export class EscapeEngine {
 
     const shouldRenderDepth =
       this.perfProfile === 'ultra' ||
-      Boolean(maskSet) ||
+      Boolean(slotMasks) ||
       this.shockwaveLife > 0.001 ||
       (camMoved && this.depthFrameSkip % (this.perfProfile === 'turbo' ? 2 : 1) === 0) ||
       this.depthFrameSkip % 14 === 0;
@@ -790,7 +875,7 @@ export class EscapeEngine {
       this.depthPass.render(this.camera);
     }
 
-    // Populate portal uniforms for Entity shaders + Post-Composite shader
+    // Populate portal uniforms
     const u = this.compositeMat.uniforms;
     const activePortalCount = this.portals.writeShaderUniforms(
       u.uPortals.value as THREE.Vector4[],
@@ -801,7 +886,7 @@ export class EscapeEngine {
     u.uPortalCount.value = activePortalCount;
     this.entityCtx.portalCount.value = activePortalCount;
 
-    // 3. Render 3D world (3 London Splat Maps + Portals + Hunters + Breach Switch)
+    // 3. Render 3D world
     this.renderer.setRenderTarget(this.colorTarget);
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
@@ -860,17 +945,15 @@ export class EscapeEngine {
       }
     }
 
-    // Spawn wild cross-map portals
     if (elapsed >= this.nextWildPortalAt) {
-      this.nextWildPortalAt = elapsed + 4.2 + Math.random() * 2.4;
-      if (this.portals.count < 4) {
+      this.nextWildPortalAt = elapsed + 4.5 + Math.random() * 2.5;
+      if (this.portals.count < 3) {
         this.spawnWildPortal();
       }
     }
 
-    // Periodic Sentinel cross-map pursuit through an open portal!
     if (elapsed >= this.nextHunterPhaseBreachAt) {
-      this.nextHunterPhaseBreachAt = elapsed + 22.0;
+      this.nextHunterPhaseBreachAt = elapsed + 23.0;
       const openPortal = this.portals.list.find((p) => !p.collapsing);
       const offMapHunter = openPortal
         ? this.hunters.units.find((h) => h.mapIndex === openPortal.targetMapIndex)
@@ -885,7 +968,7 @@ export class EscapeEngine {
       }
     }
 
-    // Check portal walk-through -> TRANSPORT PLAYER TO DESTINATION MAP!
+    // Check portal walk-through -> INSTANT 0ms SLOT SWAP TO DESTINATION MAP!
     if (performance.now() - this.lastShiftAt > 1150) {
       const inside = this.portals.findContainingPortal(this.controller.position);
       if (inside && this.lastInsidePortalId !== inside.id) {
@@ -895,12 +978,16 @@ export class EscapeEngine {
         this.lastInsidePortalId = inside.id;
         this.lastShiftAt = performance.now();
         this.activeMapIndex = nextMap;
-        this.visitedMaps[nextMap] = true;
+        this.visitedSet.add(nextMap);
         if (nextMap === this.breachMapIndex) {
           this.breachMapDiscovered = true;
         }
 
-        this.portals.retargetAfterMapJump(inside, prevMap, nextMap);
+        const thirdSlotMap =
+          this.slotMaps.find((m) => m !== prevMap && m !== nextMap) ?? prevMap;
+        this.portals.retargetAfterMapJump(inside, prevMap, nextMap, thirdSlotMap);
+        this.prewarmIdleSlot();
+
         this.portalsShifted++;
         this.inversionFlash = 1.0;
         this.syncMasksNow();
@@ -912,7 +999,7 @@ export class EscapeEngine {
       }
     }
 
-    // Breach Mechanism (Kill Switch) distance & Hold-E severing check
+    // Breach Switch distance & Hold-E severing check
     const onBreachMap = this.activeMapIndex === this.breachMapIndex;
     const distToSwitch = Math.hypot(
       this.controller.position.x - this.killSwitch.position.x,
@@ -938,7 +1025,6 @@ export class EscapeEngine {
 
     this.killSwitch.update(dt, elapsed, this.severProgress);
 
-    // Update Sentinels across all 3 maps
     const hunterStats = this.hunters.update({
       dt,
       elapsed,
@@ -1037,15 +1123,14 @@ export class EscapeEngine {
   }
 
   private emitHudSnapshot(): void {
-    const activeSec = ESCAPE_SECTORS[this.activeMapIndex];
-    const breachSec = ESCAPE_SECTORS[this.breachMapIndex];
+    const activeSec = ESCAPE_SECTORS[this.activeMapIndex] ?? ESCAPE_SECTORS[0];
+    const breachSec = ESCAPE_SECTORS[this.breachMapIndex] ?? ESCAPE_SECTORS[1];
     const onBreachMap = this.activeMapIndex === this.breachMapIndex;
 
     const dx = this.killSwitch.position.x - this.controller.position.x;
     const dz = this.killSwitch.position.z - this.controller.position.z;
     const killDist = Math.hypot(dx, dz);
 
-    // Compute Sonar compass bearing + crystal-clear readout
     let sonarBearingDeg = 0;
     let sonarReadoutText = '';
     if (onBreachMap) {
@@ -1088,6 +1173,19 @@ export class EscapeEngine {
         : [];
 
     const nextTarget = this.chooseSmartPortalTarget();
+    const activeSlotIdx = this.slotMaps.indexOf(this.activeMapIndex);
+    const worldReady = activeSlotIdx >= 0 ? this.slotReady[activeSlotIdx] : true;
+
+    const runMaps: RunMapNodeInfo[] = this.runNetwork.map((idx) => {
+      const s = ESCAPE_SECTORS[idx];
+      return {
+        index: idx,
+        id: s.id,
+        name: s.name,
+        accentHex: s.accentHex,
+        visited: this.visitedSet.has(idx),
+      };
+    });
 
     this.onHudUpdate({
       phase: this.phase,
@@ -1096,14 +1194,15 @@ export class EscapeEngine {
       survivedTimeSec: this.survivedTime,
 
       startingSectorId: ESCAPE_SECTORS[this.startingMapIndex].id,
+      runMaps,
       activeMapIndex: this.activeMapIndex,
       activeMapName: activeSec.name,
+      activeMapLocation: activeSec.location,
       activeMapAccent: activeSec.accentHex,
       breachOnCurrentMap: onBreachMap,
       breachMapDiscovered: this.breachMapDiscovered,
       breachMapIndex: this.breachMapIndex,
       breachMapName: breachSec.name,
-      visitedMaps: [...this.visitedMaps] as [boolean, boolean, boolean],
       portalMarkers,
       nextPortalTargetName: ESCAPE_SECTORS[nextTarget].name,
       arrivalBanner: this.arrivalBanner,
@@ -1121,7 +1220,7 @@ export class EscapeEngine {
       hunterLocked,
       neuralIntegrity: this.neuralIntegrity,
       portalsShifted: this.portalsShifted,
-      worldReady: this.mapLoaded[this.activeMapIndex],
+      worldReady,
       fps: this.fps,
       deathReason: this.deathReason,
     });
@@ -1153,7 +1252,7 @@ export class EscapeEngine {
     this.portals.dispose();
     this.hunters.dispose();
     this.killSwitch.dispose();
-    for (const splat of this.mapSplats) {
+    for (const splat of this.slots) {
       splat?.dispose();
     }
     this.depthPass.dispose();

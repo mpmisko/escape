@@ -1,42 +1,37 @@
 import * as THREE from 'three';
 import type {
-  MaskCubeNode,
   MaskNodeOutput,
   MaskOutput,
   MaskSphereNode,
 } from '@useblurry/sdk';
-import { ESCAPE_SECTORS } from '../data/sectors';
+import { ESCAPE_SECTORS, type MapIndex } from '../data/sectors';
 import {
   MAX_SHADER_PORTALS,
+  PORTAL_GROUND_FRAG,
+  PORTAL_GROUND_VERT,
   PORTAL_RIM_FRAG,
   PORTAL_RIM_VERT,
 } from '../shaders/riftComposite.glsl';
 
-export type PortalShapeKind = 'sphere' | 'cube';
-
 export interface PortalInstance {
   id: string;
-  shape: PortalShapeKind;
-  targetMapIndex: 0 | 1 | 2;
+  targetMapIndex: MapIndex;
   position: THREE.Vector3;
   targetRadius: number;
   currentRadius: number;
   hue: number;
-  rotation: THREE.Quaternion;
-  spinAxis: THREE.Vector3;
-  spinSpeed: number;
   createdAt: number;
   expiresAt: number;
   collapsing: boolean;
   playerCreated: boolean;
   pulse: number;
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  wireRing: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  groundRing: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
 }
 
 export interface ProjectedPortalMarker {
   id: string;
-  targetMapIndex: 0 | 1 | 2;
+  targetMapIndex: MapIndex;
   targetMapName: string;
   accentHex: string;
   screenX: number; // 0..1 normalized viewport X
@@ -46,25 +41,15 @@ export interface ProjectedPortalMarker {
   playerCreated: boolean;
 }
 
-export interface MultiMapMaskSet {
-  masks: Array<MaskOutput | null>;
-  visibleMaps: boolean[];
-}
-
-const MASK_SYNC_INTERVAL_MS = 70;
+const MASK_SYNC_INTERVAL_MS = 65;
 
 export class PortalManager {
   readonly group = new THREE.Group();
   private portals: PortalInstance[] = [];
-  private readonly sphereGeo = new THREE.SphereGeometry(1, 40, 28);
-  private readonly cubeGeo = new THREE.BoxGeometry(1.64, 1.64, 1.64, 3, 3, 3);
-  private readonly sphereRingGeo = new THREE.EdgesGeometry(
-    new THREE.IcosahedronGeometry(1.02, 2),
-    18
-  );
-  private readonly cubeRingGeo = new THREE.EdgesGeometry(
-    new THREE.BoxGeometry(1.67, 1.67, 1.67)
-  );
+
+  // High-subdivision ultra-smooth sphere (zero polygonal facets or wireframe cages!)
+  private readonly sphereGeo = new THREE.SphereGeometry(1, 64, 48);
+  private readonly groundQuadGeo = new THREE.PlaneGeometry(1, 1);
 
   private splatDepthTex: THREE.Texture | null = null;
   private readonly resolution = new THREE.Vector2(1, 1);
@@ -77,6 +62,7 @@ export class PortalManager {
 
   constructor() {
     this.group.name = 'RiftPortals';
+    this.groundQuadGeo.rotateX(-Math.PI / 2);
   }
 
   get list(): readonly PortalInstance[] {
@@ -85,6 +71,10 @@ export class PortalManager {
 
   get count(): number {
     return this.portals.length;
+  }
+
+  markDirty(): void {
+    this.maskDirty = true;
   }
 
   setDepthBinding(depthTex: THREE.Texture | null, width: number, height: number): void {
@@ -98,9 +88,8 @@ export class PortalManager {
 
   spawnPortal(options: {
     position: THREE.Vector3;
-    targetMapIndex: 0 | 1 | 2;
+    targetMapIndex: MapIndex;
     radius: number;
-    shape?: PortalShapeKind;
     ttlSeconds?: number;
     playerCreated?: boolean;
   }): PortalInstance {
@@ -111,11 +100,10 @@ export class PortalManager {
       if (removed) this.disposeInstance(removed);
     }
 
-    const shape = options.shape ?? 'sphere';
     const id = `rift-${this.idCounter++}`;
-    const sector = ESCAPE_SECTORS[options.targetMapIndex];
+    const sector = ESCAPE_SECTORS[options.targetMapIndex] ?? ESCAPE_SECTORS[0];
     const hue = sector.portalHue;
-    const color = new THREE.Color().setHSL(((hue % 1) + 1) % 1, 0.95, 0.58);
+    const color = new THREE.Color().setHSL(((hue % 1) + 1) % 1, 0.92, 0.58);
 
     const mat = new THREE.ShaderMaterial({
       vertexShader: PORTAL_RIM_VERT,
@@ -123,7 +111,7 @@ export class PortalManager {
       transparent: true,
       depthWrite: false,
       depthTest: true,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       blending: THREE.AdditiveBlending,
       uniforms: {
         uSplatDepth: { value: this.splatDepthTex },
@@ -135,26 +123,38 @@ export class PortalManager {
       },
     });
 
-    const geo = shape === 'cube' ? this.cubeGeo : this.sphereGeo;
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.sphereGeo, mat);
     mesh.frustumCulled = false;
     mesh.renderOrder = 10;
 
-    const ringGeo = shape === 'cube' ? this.cubeRingGeo : this.sphereRingGeo;
-    const wireMat = new THREE.LineBasicMaterial({
-      color,
+    // Ground-anchored energy ring flat on the cobblestones beneath the portal
+    const groundMat = new THREE.ShaderMaterial({
+      vertexShader: PORTAL_GROUND_VERT,
+      fragmentShader: PORTAL_GROUND_FRAG,
       transparent: true,
-      opacity: 0.34,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uColor: { value: color.clone() },
+        uTime: { value: 0 },
+      },
     });
-    const wireRing = new THREE.LineSegments(ringGeo, wireMat);
-    wireRing.frustumCulled = false;
-    mesh.add(wireRing);
+    const groundRing = new THREE.Mesh(this.groundQuadGeo, groundMat);
+    groundRing.frustumCulled = false;
+    groundRing.renderOrder = 9;
 
-    const startRadius = 0.14;
+    const startRadius = 0.12;
     mesh.position.copy(options.position);
     mesh.scale.setScalar(startRadius);
+
+    groundRing.position.set(
+      options.position.x,
+      options.position.y - 1.32,
+      options.position.z
+    );
+    groundRing.scale.setScalar(startRadius * 2.4);
 
     const now = performance.now();
     const expiresAt =
@@ -162,65 +162,66 @@ export class PortalManager {
 
     const instance: PortalInstance = {
       id,
-      shape,
       targetMapIndex: options.targetMapIndex,
       position: options.position.clone(),
       targetRadius: options.radius,
       currentRadius: startRadius,
       hue,
-      rotation: new THREE.Quaternion(),
-      spinAxis: new THREE.Vector3(0.22, 1.0, 0.16).normalize(),
-      spinSpeed: shape === 'cube' ? 0.38 : 0.16,
       createdAt: now,
       expiresAt,
       collapsing: false,
       playerCreated: Boolean(options.playerCreated),
       pulse: 1.0,
       mesh,
-      wireRing,
+      groundRing,
     };
 
-    this.group.add(mesh);
+    this.group.add(mesh, groundRing);
     this.portals.push(instance);
     this.maskDirty = true;
     return instance;
   }
 
-  /**
-   * Updates a portal's destination map and recolors its glowing rim to match.
-   */
-  setPortalTargetMap(portal: PortalInstance, newTarget: 0 | 1 | 2): void {
+  setPortalTargetMap(portal: PortalInstance, newTarget: MapIndex): void {
     portal.targetMapIndex = newTarget;
-    portal.hue = ESCAPE_SECTORS[newTarget].portalHue;
-    const color = new THREE.Color().setHSL(((portal.hue % 1) + 1) % 1, 0.95, 0.58);
+    const sec = ESCAPE_SECTORS[newTarget] ?? ESCAPE_SECTORS[0];
+    portal.hue = sec.portalHue;
+    const color = new THREE.Color().setHSL(((portal.hue % 1) + 1) % 1, 0.92, 0.58);
     portal.mesh.material.uniforms.uColor.value.copy(color);
-    portal.wireRing.material.color.copy(color);
+    portal.groundRing.material.uniforms.uColor.value.copy(color);
     this.maskDirty = true;
   }
 
-  /**
-   * When the player steps through `crossedPortal` from `prevMap` into `newMap`:
-   * - `crossedPortal` becomes a return doorway back to `prevMap`
-   * - Any other open portal that was pointing to `newMap` is redirected to another map
-   *   so every portal on screen always leads somewhere different from your current map!
-   */
   retargetAfterMapJump(
     crossedPortal: PortalInstance,
-    prevMap: 0 | 1 | 2,
-    newMap: 0 | 1 | 2
+    prevMap: MapIndex,
+    newMap: MapIndex,
+    fallbackSlotMap: MapIndex
   ): void {
     this.setPortalTargetMap(crossedPortal, prevMap);
-    const otherCandidate = ([0, 1, 2] as const).find(
-      (m) => m !== newMap && m !== prevMap
-    ) ?? prevMap;
+    const otherTarget = fallbackSlotMap !== newMap ? fallbackSlotMap : prevMap;
 
     for (const p of this.portals) {
       if (p.id === crossedPortal.id) continue;
       if (p.targetMapIndex === newMap) {
-        this.setPortalTargetMap(p, otherCandidate);
+        this.setPortalTargetMap(p, otherTarget);
       }
     }
     this.maskDirty = true;
+  }
+
+  hasOpenPortalTo(mapIndex: MapIndex): boolean {
+    return this.portals.some((p) => !p.collapsing && p.targetMapIndex === mapIndex);
+  }
+
+  evictPortalsTargeting(mapIndex: MapIndex): void {
+    for (let i = this.portals.length - 1; i >= 0; i--) {
+      if (this.portals[i].targetMapIndex === mapIndex) {
+        const [removed] = this.portals.splice(i, 1);
+        if (removed) this.disposeInstance(removed);
+        this.maskDirty = true;
+      }
+    }
   }
 
   clearAll(): void {
@@ -235,10 +236,11 @@ export class PortalManager {
     timeSeconds: number,
     deltaSeconds: number,
     cameraPos: THREE.Vector3,
-    activeMapIndex: 0 | 1 | 2,
+    activeMapIndex: MapIndex,
+    slotMapIndices: readonly [MapIndex, MapIndex, MapIndex],
     forceSync = false,
     onPortalCollapsed?: (pos: THREE.Vector3) => void
-  ): MultiMapMaskSet | null {
+  ): Array<MaskOutput | null> | null {
     const now = performance.now();
     let anyAnimating = false;
 
@@ -254,7 +256,7 @@ export class PortalManager {
 
       const diff = p.targetRadius - p.currentRadius;
       if (Math.abs(diff) > 0.005) {
-        p.currentRadius += diff * Math.min(1, deltaSeconds * (p.collapsing ? 8.5 : 7.0));
+        p.currentRadius += diff * Math.min(1, deltaSeconds * (p.collapsing ? 8.0 : 5.5));
         anyAnimating = true;
         this.maskDirty = true;
       } else if (p.currentRadius !== p.targetRadius) {
@@ -269,32 +271,26 @@ export class PortalManager {
         continue;
       }
 
-      // Flicker in final 2.8s before collapse
+      // Gentle destabilization pulse in final 2.8s before closing
       if (!p.collapsing && msLeft < 2800) {
-        p.pulse = 0.5 + 0.5 * Math.sin(timeSeconds * 28.0);
-        p.wireRing.material.opacity = 0.2 + p.pulse * 0.55;
+        p.pulse = 0.5 + 0.5 * Math.sin(timeSeconds * 22.0);
       } else {
         p.pulse = Math.max(0, p.pulse - deltaSeconds * 1.4);
       }
 
-      if (p.shape === 'cube') {
-        const dq = new THREE.Quaternion().setFromAxisAngle(
-          p.spinAxis,
-          p.spinSpeed * deltaSeconds
-        );
-        p.rotation.multiply(dq).normalize();
-        p.mesh.quaternion.copy(p.rotation);
-        this.maskDirty = true;
-      } else {
-        p.wireRing.rotation.y = timeSeconds * 0.42;
-        p.wireRing.rotation.x = Math.sin(timeSeconds * 0.6) * 0.28;
-      }
+      // Subtle organic breathing on radius scale
+      const breath = 1.0 + Math.sin(timeSeconds * 2.1 + i * 1.7) * 0.014;
+      const rVis = Math.max(0.05, p.currentRadius * breath);
 
       p.mesh.position.copy(p.position);
-      p.mesh.scale.setScalar(Math.max(0.05, p.currentRadius));
+      p.mesh.scale.setScalar(rVis);
       p.mesh.material.uniforms.uTime.value = timeSeconds;
       p.mesh.material.uniforms.uCameraPos.value.copy(cameraPos);
       p.mesh.material.uniforms.uActivePulse.value = p.pulse;
+
+      p.groundRing.position.set(p.position.x, p.position.y - 1.32, p.position.z);
+      p.groundRing.scale.setScalar(rVis * 2.35);
+      p.groundRing.material.uniforms.uTime.value = timeSeconds;
     }
 
     const due =
@@ -308,87 +304,71 @@ export class PortalManager {
 
     this.lastMaskSyncAt = now;
     this.maskDirty = false;
-    return this.buildMultiMapMasks(activeMapIndex);
+    return this.buildSlotMasks(activeMapIndex, slotMapIndices);
   }
 
-  private portalToMaskNode(p: PortalInstance): MaskNodeOutput {
-    if (p.shape === 'cube') {
-      const edge = p.currentRadius * 1.64;
-      const cubeNode: MaskCubeNode = {
-        id: p.id,
-        type: 'cube',
-        position: { x: p.position.x, y: p.position.y, z: p.position.z },
-        scale: { x: edge, y: edge, z: edge },
-        quaternion: {
-          x: p.rotation.x,
-          y: p.rotation.y,
-          z: p.rotation.z,
-          w: p.rotation.w,
-        },
-      };
-      return cubeNode;
-    }
-    const sphereNode: MaskSphereNode = {
+  private portalToSphereNode(p: PortalInstance): MaskSphereNode {
+    return {
       id: p.id,
       type: 'sphere',
       position: { x: p.position.x, y: p.position.y, z: p.position.z },
       radius: p.currentRadius,
     };
-    return sphereNode;
   }
 
   /**
-   * Builds disjoint 3D CSG masks across all 3 London maps:
-   * - Current map (`activeMapIndex`): excludes all open portal volumes
-   * - Each other map `m`: includes ONLY portals targeting `m` (and hides `m` completely if none!)
+   * Builds 3D CSG masks for our 3 streaming Splat slots:
+   * - Active map slot: `exclude` all open portals (or `null` when 0 portals)
+   * - Preview map slots: `include` matching portals (or tiny underground pre-warm sphere so
+   *   its worker streams street data into GPU memory with zero drawn splats!)
    */
-  buildMultiMapMasks(activeMapIndex: 0 | 1 | 2): MultiMapMaskSet {
-    const mapCount = ESCAPE_SECTORS.length;
+  buildSlotMasks(
+    activeMapIndex: MapIndex,
+    slotMapIndices: readonly [MapIndex, MapIndex, MapIndex]
+  ): Array<MaskOutput | null> {
     const active = this.portals.filter((p) => p.currentRadius >= 0.08);
-    const masks: Array<MaskOutput | null> = new Array(mapCount).fill(null);
-    const visibleMaps: boolean[] = new Array(mapCount).fill(false);
+    const out: Array<MaskOutput | null> = [null, null, null];
 
-    // 1. Current map is always visible; carve holes where portals exist
-    visibleMaps[activeMapIndex] = true;
-    if (active.length === 0) {
-      masks[activeMapIndex] = null;
-      return { masks, visibleMaps };
-    }
-
-    const allNodes = active.map((p) => this.portalToMaskNode(p));
-    const allRoot: MaskNodeOutput =
-      allNodes.length === 1
+    const allNodes: MaskNodeOutput[] = active.map((p) => this.portalToSphereNode(p));
+    const excludeRoot: MaskNodeOutput | null =
+      allNodes.length === 0
+        ? null
+        : allNodes.length === 1
         ? allNodes[0]
-        : {
-            id: 'rift-exclude-all',
-            type: 'union',
-            children: allNodes,
-          };
-    masks[activeMapIndex] = { version: 1, mode: 'exclude', root: allRoot };
+        : { id: 'rift-exclude-all', type: 'union', children: allNodes };
 
-    // 2. Destination maps only render inside portals that target them!
-    for (let m = 0; m < mapCount; m++) {
-      if (m === activeMapIndex) continue;
-      const matching = active.filter((p) => p.targetMapIndex === m);
-      if (matching.length === 0) {
-        visibleMaps[m] = false;
-        masks[m] = null;
+    for (let s = 0; s < 3; s++) {
+      const slotMap = slotMapIndices[s];
+      if (slotMap === activeMapIndex) {
+        out[s] = excludeRoot
+          ? { version: 1, mode: 'exclude', root: excludeRoot }
+          : null;
       } else {
-        visibleMaps[m] = true;
-        const nodes = matching.map((p) => this.portalToMaskNode(p));
-        const root: MaskNodeOutput =
-          nodes.length === 1
-            ? nodes[0]
-            : {
-                id: `rift-include-${m}`,
-                type: 'union',
-                children: nodes,
-              };
-        masks[m] = { version: 1, mode: 'include', root };
+        const matching = active.filter((p) => p.targetMapIndex === slotMap);
+        if (matching.length === 0) {
+          // Underground pre-warm seed: keeps LoD worker streaming around camera with 0 visible splats!
+          out[s] = {
+            version: 1,
+            mode: 'include',
+            root: {
+              id: `prewarm-slot-${s}`,
+              type: 'sphere',
+              position: { x: 0, y: -999, z: 0 },
+              radius: 0.01,
+            },
+          };
+        } else {
+          const nodes = matching.map((p) => this.portalToSphereNode(p));
+          const root: MaskNodeOutput =
+            nodes.length === 1
+              ? nodes[0]
+              : { id: `rift-include-${s}`, type: 'union', children: nodes };
+          out[s] = { version: 1, mode: 'include', root };
+        }
       }
     }
 
-    return { masks, visibleMaps };
+    return out;
   }
 
   writeShaderUniforms(
@@ -399,21 +379,14 @@ export class PortalManager {
   ): number {
     const count = Math.min(this.portals.length, MAX_SHADER_PORTALS);
     const tmpColor = new THREE.Color();
-    const invQ = new THREE.Quaternion();
 
     for (let i = 0; i < MAX_SHADER_PORTALS; i++) {
       if (i < count) {
         const p = this.portals[i];
         uPortals[i].set(p.position.x, p.position.y, p.position.z, p.currentRadius);
-        tmpColor.setHSL(((p.hue % 1) + 1) % 1, 0.95, 0.58);
-        uPortalColors[i].set(
-          tmpColor.r,
-          tmpColor.g,
-          tmpColor.b,
-          p.shape === 'cube' ? 1.0 : 0.0
-        );
-        invQ.copy(p.rotation).invert();
-        uPortalQuats[i].set(invQ.x, invQ.y, invQ.z, invQ.w);
+        tmpColor.setHSL(((p.hue % 1) + 1) % 1, 0.92, 0.58);
+        uPortalColors[i].set(tmpColor.r, tmpColor.g, tmpColor.b, 0.0);
+        uPortalQuats[i].set(0, 0, 0, 1);
         if (uPortalTargetMaps) uPortalTargetMaps[i] = p.targetMapIndex;
       } else {
         uPortals[i].set(0, 0, 0, 0);
@@ -425,26 +398,21 @@ export class PortalManager {
     return count;
   }
 
-  /**
-   * Projects active 3D portals onto 2D viewport coordinates so the HUD can render
-   * floating destination labels ("PORTAL -> BRICK LANE") right above each portal!
-   */
   getProjectedMarkers(camera: THREE.Camera): ProjectedPortalMarker[] {
     const out: ProjectedPortalMarker[] = [];
     camera.getWorldDirection(this.camForwardScratch);
 
     for (const p of this.portals) {
-      if (p.currentRadius < 0.35) continue;
+      if (p.currentRadius < 0.4) continue;
       const dist = camera.position.distanceTo(p.position);
-      if (dist > 18.0 || dist < 0.6) continue;
+      if (dist > 17.5 || dist < 0.7) continue;
 
       this.toPortalScratch.copy(p.position).sub(camera.position).normalize();
-      if (this.camForwardScratch.dot(this.toPortalScratch) < 0.18) continue;
+      if (this.camForwardScratch.dot(this.toPortalScratch) < 0.22) continue;
 
-      // Project slightly above the top rim of the portal sphere
       this.projScratch.set(
         p.position.x,
-        p.position.y + p.currentRadius * 0.85,
+        p.position.y + p.currentRadius * 1.06,
         p.position.z
       );
       this.projScratch.project(camera);
@@ -452,9 +420,9 @@ export class PortalManager {
       if (this.projScratch.z < -1 || this.projScratch.z > 1) continue;
       const screenX = (this.projScratch.x + 1) * 0.5;
       const screenY = (1 - this.projScratch.y) * 0.5;
-      if (screenX < 0.04 || screenX > 0.96 || screenY < 0.06 || screenY > 0.92) continue;
+      if (screenX < 0.05 || screenX > 0.95 || screenY < 0.08 || screenY > 0.92) continue;
 
-      const sec = ESCAPE_SECTORS[p.targetMapIndex];
+      const sec = ESCAPE_SECTORS[p.targetMapIndex] ?? ESCAPE_SECTORS[0];
       out.push({
         id: p.id,
         targetMapIndex: p.targetMapIndex,
@@ -498,16 +466,14 @@ export class PortalManager {
   }
 
   private disposeInstance(instance: PortalInstance): void {
-    this.group.remove(instance.mesh);
+    this.group.remove(instance.mesh, instance.groundRing);
     instance.mesh.material.dispose();
-    instance.wireRing.material.dispose();
+    instance.groundRing.material.dispose();
   }
 
   dispose(): void {
     this.clearAll();
     this.sphereGeo.dispose();
-    this.cubeGeo.dispose();
-    this.sphereRingGeo.dispose();
-    this.cubeRingGeo.dispose();
+    this.groundQuadGeo.dispose();
   }
 }
