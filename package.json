@@ -1,7 +1,7 @@
 {
-  "name": "blurry-riftwalker",
+  "name": "escape-2035",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
@@ -11,10 +11,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "deploy": "npm run build && touch dist/.nojekyll && git -C dist init -b gh-pages && git -C dist config user.name mpmisko && git -C dist config user.email 18229042+mpmisko@users.noreply.github.com && git -C dist add -A && git -C dist commit -m 'Deploy Riftwalker' && git -C dist push -f https://github.com/mpmisko/riftwalker.git gh-pages && rm -rf dist/.git"
+    "deploy": "npm run build && touch dist/.nojekyll && git -C dist init -b gh-pages && git -C dist config user.name mpmisko && git -C dist config user.email 18229042+mpmisko@users.noreply.github.com && git -C dist add -A && git -C dist commit -m 'Deploy ESCAPE 2035' && git -C dist push -f https://github.com/mpmisko/riftwalker.git gh-pages && rm -rf dist/.git"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "^0.10.21",
     "@useblurry/sdk": "0.1.0-alpha.10",
     "react": "19.3.1",
     "react-dom": "19.3.1",

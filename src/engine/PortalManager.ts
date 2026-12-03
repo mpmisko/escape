@@ -5,12 +5,13 @@ import type {
   MaskOutput,
   MaskSphereNode,
 } from '@useblurry/sdk';
-import type { PortalShapeKind, SerializedPortal } from '../data/presets';
 import {
   MAX_SHADER_PORTALS,
   PORTAL_RIM_FRAG,
   PORTAL_RIM_VERT,
 } from '../shaders/riftComposite.glsl';
+
+export type PortalShapeKind = 'sphere' | 'cube';
 
 export interface PortalInstance {
   id: string;
@@ -23,18 +24,21 @@ export interface PortalInstance {
   spinAxis: THREE.Vector3;
   spinSpeed: number;
   createdAt: number;
+  expiresAt: number;
+  collapsing: boolean;
+  playerCreated: boolean;
   pulse: number;
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   wireRing: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
 }
 
-const MASK_SYNC_INTERVAL_MS = 65; // ~15.4 Hz worker-friendly CSG mask updates during active animation
+const MASK_SYNC_INTERVAL_MS = 70;
 
 export class PortalManager {
   readonly group = new THREE.Group();
   private portals: PortalInstance[] = [];
-  private readonly sphereGeo = new THREE.SphereGeometry(1, 48, 32);
-  private readonly cubeGeo = new THREE.BoxGeometry(1.64, 1.64, 1.64, 4, 4, 4);
+  private readonly sphereGeo = new THREE.SphereGeometry(1, 40, 28);
+  private readonly cubeGeo = new THREE.BoxGeometry(1.64, 1.64, 1.64, 3, 3, 3);
   private readonly sphereRingGeo = new THREE.EdgesGeometry(
     new THREE.IcosahedronGeometry(1.02, 2),
     18
@@ -73,16 +77,20 @@ export class PortalManager {
   spawnPortal(options: {
     position: THREE.Vector3;
     radius: number;
-    shape: PortalShapeKind;
+    shape?: PortalShapeKind;
     hue: number;
-    animateIn?: boolean;
+    ttlSeconds?: number;
+    playerCreated?: boolean;
   }): PortalInstance {
-    // Cap at MAX_SHADER_PORTALS (evict oldest if full)
     if (this.portals.length >= MAX_SHADER_PORTALS) {
-      const oldest = this.portals.shift();
-      if (oldest) this.disposeInstance(oldest);
+      // Prefer evicting oldest non-player portal first
+      const victimIdx = this.portals.findIndex((p) => !p.playerCreated);
+      const idx = victimIdx >= 0 ? victimIdx : 0;
+      const [removed] = this.portals.splice(idx, 1);
+      if (removed) this.disposeInstance(removed);
     }
 
+    const shape = options.shape ?? 'sphere';
     const id = `rift-${this.idCounter++}`;
     const color = new THREE.Color().setHSL(((options.hue % 1) + 1) % 1, 0.95, 0.58);
     const mat = new THREE.ShaderMaterial({
@@ -103,16 +111,16 @@ export class PortalManager {
       },
     });
 
-    const geo = options.shape === 'cube' ? this.cubeGeo : this.sphereGeo;
+    const geo = shape === 'cube' ? this.cubeGeo : this.sphereGeo;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.renderOrder = 10;
 
-    const ringGeo = options.shape === 'cube' ? this.cubeRingGeo : this.sphereRingGeo;
+    const ringGeo = shape === 'cube' ? this.cubeRingGeo : this.sphereRingGeo;
     const wireMat = new THREE.LineBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.25,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -120,22 +128,28 @@ export class PortalManager {
     wireRing.frustumCulled = false;
     mesh.add(wireRing);
 
-    const startRadius = options.animateIn === false ? options.radius : Math.max(0.18, options.radius * 0.2);
+    const startRadius = 0.14;
     mesh.position.copy(options.position);
     mesh.scale.setScalar(startRadius);
 
-    const spinAxis = new THREE.Vector3(0.22, 1.0, 0.16).normalize();
+    const now = performance.now();
+    const expiresAt =
+      options.ttlSeconds !== undefined ? now + options.ttlSeconds * 1000 : Infinity;
+
     const instance: PortalInstance = {
       id,
-      shape: options.shape,
+      shape,
       position: options.position.clone(),
       targetRadius: options.radius,
       currentRadius: startRadius,
       hue: options.hue,
       rotation: new THREE.Quaternion(),
-      spinAxis,
-      spinSpeed: options.shape === 'cube' ? 0.32 : 0.14,
-      createdAt: performance.now(),
+      spinAxis: new THREE.Vector3(0.22, 1.0, 0.16).normalize(),
+      spinSpeed: shape === 'cube' ? 0.38 : 0.16,
+      createdAt: now,
+      expiresAt,
+      collapsing: false,
+      playerCreated: Boolean(options.playerCreated),
       pulse: 1.0,
       mesh,
       wireRing,
@@ -147,33 +161,6 @@ export class PortalManager {
     return instance;
   }
 
-  updatePortalRadius(id: string, radius: number): void {
-    const portal = this.portals.find((p) => p.id === id);
-    if (!portal) return;
-    const clamped = THREE.MathUtils.clamp(radius, 0.25, 8.0);
-    portal.targetRadius = clamped;
-    portal.currentRadius = clamped;
-    portal.pulse = Math.max(portal.pulse, 0.65);
-    portal.mesh.scale.setScalar(clamped);
-    this.maskDirty = true;
-  }
-
-  updatePortalPosition(id: string, position: THREE.Vector3): void {
-    const portal = this.portals.find((p) => p.id === id);
-    if (!portal) return;
-    portal.position.copy(position);
-    portal.mesh.position.copy(position);
-    this.maskDirty = true;
-  }
-
-  removeLastPortal(): boolean {
-    const removed = this.portals.pop();
-    if (!removed) return false;
-    this.disposeInstance(removed);
-    this.maskDirty = true;
-    return true;
-  }
-
   clearAll(): void {
     for (const p of this.portals) {
       this.disposeInstance(p);
@@ -182,50 +169,30 @@ export class PortalManager {
     this.maskDirty = true;
   }
 
-  loadSerialized(items: SerializedPortal[]): void {
-    this.clearAll();
-    for (const item of items.slice(0, MAX_SHADER_PORTALS)) {
-      this.spawnPortal({
-        position: new THREE.Vector3(...item.position),
-        radius: item.radius,
-        shape: item.shape,
-        hue: item.hue,
-        animateIn: false,
-      });
-    }
-  }
-
-  serialize(): SerializedPortal[] {
-    return this.portals.map((p) => ({
-      id: p.id,
-      shape: p.shape,
-      position: [
-        Number(p.position.x.toFixed(3)),
-        Number(p.position.y.toFixed(3)),
-        Number(p.position.z.toFixed(3)),
-      ],
-      radius: Number(p.targetRadius.toFixed(3)),
-      hue: Number(p.hue.toFixed(3)),
-    }));
-  }
-
-  /**
-   * Advances portal animations and returns updated complementary CSG masks
-   * when due (throttled to ~15 Hz while animating, immediate on discrete settles).
-   */
   tick(
     timeSeconds: number,
     deltaSeconds: number,
     cameraPos: THREE.Vector3,
-    realityInverted: boolean,
-    forceSync = false
+    inBreachLayer: boolean,
+    forceSync = false,
+    onPortalCollapsed?: (pos: THREE.Vector3) => void
   ): { maskA: MaskOutput | null; maskB: MaskOutput | null } | null {
+    const now = performance.now();
     let anyAnimating = false;
 
-    for (const p of this.portals) {
+    for (let i = this.portals.length - 1; i >= 0; i--) {
+      const p = this.portals[i];
+      const msLeft = p.expiresAt - now;
+
+      if (!p.collapsing && msLeft <= 0) {
+        p.collapsing = true;
+        p.targetRadius = 0;
+        onPortalCollapsed?.(p.position.clone());
+      }
+
       const diff = p.targetRadius - p.currentRadius;
-      if (Math.abs(diff) > 0.004) {
-        p.currentRadius += diff * Math.min(1, deltaSeconds * 10.5);
+      if (Math.abs(diff) > 0.005) {
+        p.currentRadius += diff * Math.min(1, deltaSeconds * (p.collapsing ? 8.5 : 7.0));
         anyAnimating = true;
         this.maskDirty = true;
       } else if (p.currentRadius !== p.targetRadius) {
@@ -233,19 +200,32 @@ export class PortalManager {
         this.maskDirty = true;
       }
 
-      p.pulse = Math.max(0, p.pulse - deltaSeconds * 1.4);
+      if (p.collapsing && p.currentRadius < 0.08) {
+        this.portals.splice(i, 1);
+        this.disposeInstance(p);
+        this.maskDirty = true;
+        continue;
+      }
+
+      // Flicker violently in final 2.8s before collapse!
+      if (!p.collapsing && msLeft < 2800) {
+        p.pulse = 0.5 + 0.5 * Math.sin(timeSeconds * 28.0);
+        p.wireRing.material.opacity = 0.15 + p.pulse * 0.55;
+      } else {
+        p.pulse = Math.max(0, p.pulse - deltaSeconds * 1.4);
+      }
 
       if (p.shape === 'cube') {
-        const deltaQ = new THREE.Quaternion().setFromAxisAngle(
+        const dq = new THREE.Quaternion().setFromAxisAngle(
           p.spinAxis,
           p.spinSpeed * deltaSeconds
         );
-        p.rotation.multiply(deltaQ).normalize();
+        p.rotation.multiply(dq).normalize();
         p.mesh.quaternion.copy(p.rotation);
         this.maskDirty = true;
       } else {
-        p.wireRing.rotation.y = timeSeconds * 0.35;
-        p.wireRing.rotation.x = Math.sin(timeSeconds * 0.5) * 0.25;
+        p.wireRing.rotation.y = timeSeconds * 0.42;
+        p.wireRing.rotation.x = Math.sin(timeSeconds * 0.6) * 0.28;
       }
 
       p.mesh.position.copy(p.position);
@@ -255,26 +235,26 @@ export class PortalManager {
       p.mesh.material.uniforms.uActivePulse.value = p.pulse;
     }
 
-    const now = performance.now();
     const due =
       forceSync ||
-      (this.maskDirty && (!anyAnimating && this.portals.every((p) => p.shape !== 'cube')
-        ? now - this.lastMaskSyncAt >= 28
-        : now - this.lastMaskSyncAt >= MASK_SYNC_INTERVAL_MS));
+      (this.maskDirty &&
+        (!anyAnimating
+          ? now - this.lastMaskSyncAt >= 28
+          : now - this.lastMaskSyncAt >= MASK_SYNC_INTERVAL_MS));
 
     if (!due) return null;
 
     this.lastMaskSyncAt = now;
     this.maskDirty = false;
-    return this.buildComplementaryMasks(realityInverted);
+    return this.buildComplementaryMasks(inBreachLayer);
   }
 
-  buildComplementaryMasks(realityInverted: boolean): {
+  buildComplementaryMasks(inBreachLayer: boolean): {
     maskA: MaskOutput | null;
     maskB: MaskOutput | null;
   } {
-    if (this.portals.length === 0) {
-      // No portals: primary world shows 100%, secondary world shows 0% via tiny zero-radius include mask
+    const active = this.portals.filter((p) => p.currentRadius >= 0.08);
+    if (active.length === 0) {
       const emptyInclude: MaskOutput = {
         version: 1,
         mode: 'include',
@@ -285,12 +265,12 @@ export class PortalManager {
           radius: 0.0001,
         },
       };
-      return realityInverted
+      return inBreachLayer
         ? { maskA: emptyInclude, maskB: null }
         : { maskA: null, maskB: emptyInclude };
     }
 
-    const nodes: MaskNodeOutput[] = this.portals.map((p): MaskNodeOutput => {
+    const nodes: MaskNodeOutput[] = active.map((p): MaskNodeOutput => {
       if (p.shape === 'cube') {
         const edge = p.currentRadius * 1.64;
         const cubeNode: MaskCubeNode = {
@@ -325,8 +305,8 @@ export class PortalManager {
             children: nodes,
           };
 
-    const modeA: 'include' | 'exclude' = realityInverted ? 'include' : 'exclude';
-    const modeB: 'include' | 'exclude' = realityInverted ? 'exclude' : 'include';
+    const modeA: 'include' | 'exclude' = inBreachLayer ? 'include' : 'exclude';
+    const modeB: 'include' | 'exclude' = inBreachLayer ? 'exclude' : 'include';
 
     return {
       maskA: { version: 1, mode: modeA, root },
@@ -365,28 +345,27 @@ export class PortalManager {
     return count;
   }
 
-  nearestDistanceTo(pos: THREE.Vector3): number {
+  nearestPortalInfo(pos: THREE.Vector3): { distance: number; position: THREE.Vector3 | null } {
     let best = Infinity;
+    let bestPos: THREE.Vector3 | null = null;
     for (const p of this.portals) {
+      if (p.collapsing) continue;
       const d = Math.max(0, pos.distanceTo(p.position) - p.currentRadius);
-      if (d < best) best = d;
+      if (d < best) {
+        best = d;
+        bestPos = p.position;
+      }
     }
-    return best;
+    return { distance: best, position: bestPos };
   }
 
   findContainingPortal(pos: THREE.Vector3): PortalInstance | null {
     for (const p of this.portals) {
-      if (p.shape === 'cube') {
-        const half = p.currentRadius * 0.82;
-        const local = pos.clone().sub(p.position).applyQuaternion(p.rotation.clone().invert());
-        if (
-          Math.abs(local.x) < half &&
-          Math.abs(local.y) < half &&
-          Math.abs(local.z) < half
-        ) {
-          return p;
-        }
-      } else if (pos.distanceTo(p.position) < p.currentRadius * 0.92) {
+      if (p.collapsing || p.currentRadius < 0.55) continue;
+      const dx = pos.x - p.position.x;
+      const dz = pos.z - p.position.z;
+      const dy = pos.y - p.position.y;
+      if (Math.hypot(dx, dy, dz) < p.currentRadius * 0.95) {
         return p;
       }
     }

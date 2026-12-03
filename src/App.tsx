@@ -1,311 +1,125 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { SplatQualityPreset } from '@useblurry/sdk';
-import { RiftSynth } from './audio/RiftSynth';
+import { EscapeAudio } from './audio/EscapeAudio';
+import type { EscapeSector } from './data/sectors';
 import {
-  MULTIVERSE_PRESETS,
-  decodeRiftStateFromHash,
-  encodeRiftStateToHash,
-  type ColorGradeId,
-  type MultiversePreset,
-} from './data/presets';
-import {
-  RiftEngine,
+  EscapeEngine,
+  type EscapeHudSnapshot,
   type PerformanceProfile,
-  type RiftTelemetry,
-} from './engine/RiftEngine';
-import { HandTelekinesis } from './hand/HandTelekinesis';
-import { TacticalHud } from './ui/TacticalHud';
+} from './engine/EscapeEngine';
+import { EscapeHud } from './ui/EscapeHud';
 
-const INITIAL_TELEMETRY: RiftTelemetry = {
+const INITIAL_SNAP: EscapeHudSnapshot = {
+  phase: 'briefing',
+  countdownNumber: 3,
+  timeRemainingSec: 90,
+  survivedTimeSec: 0,
+  inBreachLayer: false,
+  stamina: 1,
+  riftCharge: 1,
+  sonarReady: true,
+  sonarRevealRemaining: 0,
+  killSwitchDistance: 9.5,
+  killSwitchBearingDeg: 0,
+  canInteractKillSwitch: false,
+  severProgress: 0,
+  hunterNearestDist: 10,
+  hunterLocked: false,
+  neuralIntegrity: 2,
+  portalsShifted: 0,
+  worldReady: false,
   fps: 60,
-  residentSplats: 0,
-  renderedSplats: 0,
-  effectivePreset: 'auto',
-  worldAStatus: 'booting',
-  worldBStatus: 'booting',
-  worldAName: 'Seven Dials',
-  worldBName: 'Lesnes Abbey',
-  portalCount: 1,
-  rangefinderMeters: null,
-  realityInverted: false,
-  autopilot: false,
-  visionMode: 0,
-  activeShape: 'sphere',
-  cameraCoords: [2, 2, 4.2],
+  sectorId: 'seven-dials',
+  deathReason: null,
 };
 
 export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const engineRef = useRef<RiftEngine | null>(null);
-  const synthRef = useRef<RiftSynth | null>(null);
-  const handRef = useRef<HandTelekinesis | null>(null);
+  const engineRef = useRef<EscapeEngine | null>(null);
+  const audioRef = useRef<EscapeAudio | null>(null);
 
-  const [telemetry, setTelemetry] = useState<RiftTelemetry>(INITIAL_TELEMETRY);
-  const [activePresetId, setActivePresetId] = useState<string>(MULTIVERSE_PRESETS[0].id);
-  const [worldAId, setWorldAId] = useState<string>(MULTIVERSE_PRESETS[0].worldAId);
-  const [worldBId, setWorldBId] = useState<string>(MULTIVERSE_PRESETS[0].worldBId);
-  const [gradeA, setGradeA] = useState<ColorGradeId>(MULTIVERSE_PRESETS[0].gradeA);
-  const [gradeB, setGradeB] = useState<ColorGradeId>(MULTIVERSE_PRESETS[0].gradeB);
-  const [portalHue, setPortalHue] = useState<number>(MULTIVERSE_PRESETS[0].portalHue);
-  const [qualityPreset, setQualityPreset] = useState<SplatQualityPreset | 'auto'>('auto');
+  const [snap, setSnap] = useState<EscapeHudSnapshot>(INITIAL_SNAP);
   const [perfProfile, setPerfProfile] = useState<PerformanceProfile>('turbo');
-
   const [muted, setMuted] = useState(false);
-  const [handActive, setHandActive] = useState(false);
-  const [handStatus, setHandStatus] = useState('TELEKINESIS STANDBY');
-  const [hudHidden, setHudHidden] = useState(false);
-  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 2800);
   };
 
   useEffect(() => {
     const container = viewportRef.current;
     if (!container) return;
 
-    const synth = new RiftSynth();
-    synthRef.current = synth;
+    const audio = new EscapeAudio();
+    audioRef.current = audio;
 
-    const engine = new RiftEngine(container, setTelemetry, {
-      onPortalSpawn: (r) => synth.playPortalSpawn(r),
-      onPortalResize: (r) => synth.playPortalResize(r),
-      onShockwave: () => synth.playShockwave(),
-      onRealityInvert: (inv) => synth.playRealityInvert(inv),
-      onProximityUpdate: (dist, count) => synth.updateProximity(dist, count),
-    });
+    const engine = new EscapeEngine(container, audio, setSnap);
     engineRef.current = engine;
 
-    const shared = decodeRiftStateFromHash(window.location.hash);
-    if (shared) {
-      engine.loadFromSharedState(shared);
-      setActivePresetId('custom');
-      setWorldAId(shared.a);
-      setWorldBId(shared.b);
-      setGradeA(shared.ga);
-      setGradeB(shared.gb);
-      setPortalHue(shared.hue);
-      showToast('SHARED MULTIVERSE RIFT LOADED');
-    } else {
-      engine.applyPreset(MULTIVERSE_PRESETS[0]);
-    }
-
-    const hand = new HandTelekinesis({
-      onMoveCursor: (nx, ny) => {
-        void engine.updateHandCursor(nx, ny);
-      },
-      onPinchStart: (nx, ny) => {
-        void engine.beginHandPortal(nx, ny);
-      },
-      onPinchScale: (radius) => {
-        engine.scaleHandPortal(radius);
-      },
-      onPinchEnd: () => {
-        engine.endHandPortal();
-      },
-      onPalmShockwave: () => {
-        engine.triggerShockwave();
-      },
-      onStatusChange: (status) => {
-        setHandStatus(status);
-      },
-    });
-    handRef.current = hand;
-
-    const onKeyH = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if (e.code === 'KeyH') {
-        setHudHidden((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKeyH);
-
     return () => {
-      window.removeEventListener('keydown', onKeyH);
-      hand.stop();
       engine.dispose();
-      synth.dispose();
+      audio.dispose();
       engineRef.current = null;
-      synthRef.current = null;
-      handRef.current = null;
+      audioRef.current = null;
     };
   }, []);
 
-  const handleSelectPreset = (preset: MultiversePreset) => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    setActivePresetId(preset.id);
-    setWorldAId(preset.worldAId);
-    setWorldBId(preset.worldBId);
-    setGradeA(preset.gradeA);
-    setGradeB(preset.gradeB);
-    setPortalHue(preset.portalHue);
-    engine.applyPreset(preset);
-    if (window.location.hash) {
-      history.replaceState(null, '', window.location.pathname + window.location.search);
-    }
-  };
-
-  const handleChangeWorlds = (nextA: string, nextB: string) => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    setActivePresetId('custom');
-    setWorldAId(nextA);
-    setWorldBId(nextB);
-    engine.setWorlds(nextA, nextB, nextA !== worldAId);
-  };
-
-  const handleChangeGrades = (nextGA: ColorGradeId, nextGB: ColorGradeId) => {
-    setGradeA(nextGA);
-    setGradeB(nextGB);
-    engineRef.current?.setGrades(nextGA, nextGB);
-  };
-
-  const handleChangeHue = (hue: number) => {
-    setPortalHue(hue);
-    engineRef.current?.setPortalHue(hue);
-  };
-
-  const handleChangeQuality = (preset: SplatQualityPreset | 'auto') => {
-    setQualityPreset(preset);
-    engineRef.current?.setQualityPreset(preset);
-  };
-
-  const handleCyclePerfProfile = () => {
+  const handleCyclePerf = () => {
     const order: PerformanceProfile[] = ['turbo', 'balanced', 'ultra'];
     const next = order[(order.indexOf(perfProfile) + 1) % order.length];
     setPerfProfile(next);
     engineRef.current?.setPerformanceProfile(next);
-    showToast(`GPU PROFILE: ${next.toUpperCase()}`);
+    showToast(`GPU MODE: ${next.toUpperCase()}`);
   };
 
-  const handleToggleHand = async (canvas: HTMLCanvasElement | null) => {
-    const hand = handRef.current;
-    if (!hand) return;
-    if (hand.isRunning) {
-      hand.stop();
-      setHandActive(false);
-      return;
-    }
-    if (!canvas) return;
-    setHandActive(true);
-    try {
-      await hand.start(canvas);
-    } catch (err) {
-      setHandActive(false);
-      showToast(
-        `HAND RIG ERROR: ${err instanceof Error ? err.message : 'Camera unavailable'}`
-      );
-    }
+  const handleSelectSector = (sector: EscapeSector) => {
+    engineRef.current?.loadSector(sector);
+    showToast(`LOADING SECTOR: ${sector.name}`);
   };
 
-  const handleUploadPly = async (file: File, slot: 'A' | 'B') => {
-    const engine = engineRef.current;
-    if (!engine) return;
+  const handleShareResult = async () => {
+    const url = window.location.origin + window.location.pathname;
+    const text =
+      snap.phase === 'victory'
+        ? `It's 2035. I pulled the Kill Switch and escaped in ${snap.survivedTimeSec.toFixed(
+            1
+          )}s. Think you can survive? ${url}`
+        : `It's 2035. The Superintelligence got me after ${snap.survivedTimeSec.toFixed(
+            1
+          )}s. Find the Kill Switch: ${url}`;
     try {
-      showToast(`INSPECTING ${file.name.toUpperCase()}...`);
-      await engine.loadLocalPlyFile(file, slot);
-      setActivePresetId('custom');
-      showToast(`LOADED ${file.name.toUpperCase()} INTO WORLD ${slot}`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load .ply');
-    }
-  };
-
-  const handleShareLink = async () => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    const hash = encodeRiftStateToHash(engine.exportShareableState());
-    const url = `${window.location.origin}${window.location.pathname}${hash}`;
-    history.replaceState(null, '', hash);
-    try {
-      await navigator.clipboard.writeText(url);
-      showToast('CHALLENGE LINK COPIED TO CLIPBOARD');
+      await navigator.clipboard.writeText(text);
+      showToast('CHALLENGE COPIED TO CLIPBOARD');
     } catch {
-      showToast('URL UPDATED IN ADDRESS BAR — COPY TO SHARE');
+      showToast(url);
     }
   };
 
   return (
-    <div
-      className="rift-app"
-      onDragOver={(e) => {
-        e.preventDefault();
-        if (!isDraggingFile) setIsDraggingFile(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setIsDraggingFile(false);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        setIsDraggingFile(false);
-        const file = e.dataTransfer.files?.[0];
-        if (file && file.name.toLowerCase().endsWith('.ply')) {
-          void handleUploadPly(file, 'B');
-        } else if (file) {
-          showToast('DROP A .PLY GAUSSIAN SPLAT FILE');
-        }
-      }}
-    >
-      <div ref={viewportRef} className="rift-viewport" />
+    <div className="escape-root">
+      <div ref={viewportRef} className="escape-viewport" />
 
-      <TacticalHud
-        telemetry={telemetry}
+      <EscapeHud
+        snap={snap}
         perfProfile={perfProfile}
-        activePresetId={activePresetId}
-        worldAId={worldAId}
-        worldBId={worldBId}
-        gradeA={gradeA}
-        gradeB={gradeB}
-        portalHue={portalHue}
-        qualityPreset={qualityPreset}
         muted={muted}
-        handActive={handActive}
-        handStatus={handStatus}
-        hudHidden={hudHidden}
-        onToggleHudHidden={() => setHudHidden((v) => !v)}
-        onSelectPreset={handleSelectPreset}
-        onChangeWorlds={handleChangeWorlds}
-        onChangeGrades={handleChangeGrades}
-        onChangeHue={handleChangeHue}
-        onChangeQuality={handleChangeQuality}
-        onCyclePerfProfile={handleCyclePerfProfile}
-        onSpawnFrontPortal={() => engineRef.current?.spawnPortalInFront(1.4)}
-        onShockwave={() => engineRef.current?.triggerShockwave()}
-        onToggleShape={() => {
-          const eng = engineRef.current;
-          if (!eng) return;
-          eng.setPortalShape(telemetry.activeShape === 'sphere' ? 'cube' : 'sphere');
-        }}
-        onToggleInvert={() => engineRef.current?.toggleRealityInversion()}
-        onCycleVision={() => engineRef.current?.cycleVisionMode()}
-        onToggleAutopilot={() => engineRef.current?.toggleAutopilot()}
-        onUndoPortal={() => engineRef.current?.undoLastPortal()}
-        onClearPortals={() => engineRef.current?.clearPortals()}
+        onStartRun={() => engineRef.current?.initiateCountdown()}
+        onSelectSector={handleSelectSector}
+        onCyclePerf={handleCyclePerf}
         onToggleMute={() => {
-          const next = synthRef.current?.toggleMute() ?? false;
+          const next = audioRef.current?.toggleMute() ?? false;
           setMuted(next);
         }}
-        onToggleHand={handleToggleHand}
-        onUploadPly={handleUploadPly}
-        onShareLink={handleShareLink}
+        onTriggerRift={() => engineRef.current?.tryPlayerTearPortal()}
+        onTriggerSonar={() => engineRef.current?.trySonarPing()}
+        onHoldSeverChange={(held) => engineRef.current?.setManualInteractHeld(held)}
+        onShareResult={handleShareResult}
       />
 
-      {isDraggingFile && (
-        <div className="ply-drop-overlay">
-          <div className="ply-drop-title">INJECT .PLY INTO BREACH REALITY</div>
-          <div style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
-            Header validated client-side via @useblurry/sdk inspectSplatPly()
-          </div>
-        </div>
-      )}
-
-      {toast && <div className="toast-banner">{toast}</div>}
+      {toast && <div className="toast-msg">{toast}</div>}
     </div>
   );
 };
