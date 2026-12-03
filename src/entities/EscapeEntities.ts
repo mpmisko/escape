@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { MAX_SHADER_PORTALS } from '../shaders/riftComposite.glsl';
 
+export type MapIndex = 0 | 1 | 2;
+
 const ENTITY_VERT = /* glsl */ `
 varying vec3 vWorldPos;
 varying vec3 vNormalW;
@@ -27,12 +29,13 @@ uniform int uEntityDim;
 uniform int uPlayerDim;
 uniform int uPortalCount;
 uniform vec4 uPortals[6];
+uniform int uPortalTargets[6];
 
 uniform vec3 uBaseColor;
 uniform vec3 uEmissive;
 uniform vec3 uCameraPos;
 uniform float uOpacity;
-uniform float uConeFade; // 1.0 for volumetric searchlight cones, 0.0 for solid parts
+uniform float uConeFade; // 1.0 for volumetric searchlight/beacon cones, 0.0 for solid parts
 uniform float uTime;
 
 varying vec3 vWorldPos;
@@ -41,17 +44,26 @@ varying float vLinearDepth;
 varying vec2 vUv;
 
 void main() {
-  // 1. Cross-dimensional clipping: entities in the OTHER dimension are ONLY visible through open portals!
+  // 1. Multi-map portal clipping:
+  // - Entities on ANOTHER map (uEntityDim != uPlayerDim) are ONLY visible inside portals targeting that exact map!
+  // - Entities on YOUR current map are carved out inside open portal spheres so they don't float inside another map's window.
   if (uEntityDim != uPlayerDim) {
-    bool insidePortal = false;
+    bool insideMatchingPortal = false;
     for (int i = 0; i < 6; i++) {
       if (i >= uPortalCount) break;
-      if (distance(vWorldPos, uPortals[i].xyz) <= uPortals[i].w) {
-        insidePortal = true;
+      if (uPortalTargets[i] == uEntityDim && distance(vWorldPos, uPortals[i].xyz) <= uPortals[i].w) {
+        insideMatchingPortal = true;
         break;
       }
     }
-    if (!insidePortal) discard;
+    if (!insideMatchingPortal) discard;
+  } else {
+    for (int i = 0; i < 6; i++) {
+      if (i >= uPortalCount) break;
+      if (distance(vWorldPos, uPortals[i].xyz) < uPortals[i].w * 0.94) {
+        discard;
+      }
+    }
   }
 
   // 2. Occlude behind nearer real-world Gaussian splats
@@ -65,7 +77,6 @@ void main() {
   float fresnel = pow(1.0 - abs(dot(normalize(vNormalW), viewDir)), 2.4);
 
   if (uConeFade > 0.5) {
-    // Volumetric searchlight cone fade along length + soft grazing edges
     float tipFade = smoothstep(0.0, 0.92, vUv.y);
     float edgeSoft = pow(abs(dot(normalize(vNormalW), viewDir)), 1.35);
     float scanBands = 0.8 + 0.2 * sin(vUv.y * 40.0 - uTime * 9.0);
@@ -86,6 +97,7 @@ export interface SharedEntityUniformContext {
   playerDim: { value: number };
   portalCount: { value: number };
   portals: { value: THREE.Vector4[] };
+  portalTargets: { value: number[] };
   cameraPos: { value: THREE.Vector3 };
   time: { value: number };
 }
@@ -99,6 +111,9 @@ export function createSharedEntityContext(): SharedEntityUniformContext {
     portals: {
       value: Array.from({ length: MAX_SHADER_PORTALS }, () => new THREE.Vector4()),
     },
+    portalTargets: {
+      value: new Array(MAX_SHADER_PORTALS).fill(-1),
+    },
     cameraPos: { value: new THREE.Vector3() },
     time: { value: 0 },
   };
@@ -107,7 +122,7 @@ export function createSharedEntityContext(): SharedEntityUniformContext {
 function makeEntityMaterial(
   ctx: SharedEntityUniformContext,
   opts: {
-    dim: number;
+    dim: MapIndex;
     baseColor: string;
     emissive: string;
     opacity?: number;
@@ -131,6 +146,7 @@ function makeEntityMaterial(
       uPlayerDim: ctx.playerDim,
       uPortalCount: ctx.portalCount,
       uPortals: ctx.portals,
+      uPortalTargets: ctx.portalTargets,
       uCameraPos: ctx.cameraPos,
       uTime: ctx.time,
       uEntityDim: { value: opts.dim },
@@ -146,7 +162,7 @@ export type HunterState = 'patrol' | 'alert' | 'chase';
 
 export interface HunterUnit {
   id: string;
-  dimension: 0 | 1;
+  mapIndex: MapIndex;
   state: HunterState;
   position: THREE.Vector3;
   yaw: number;
@@ -180,44 +196,44 @@ export class HunterSwarm {
     this.ctx = ctx;
     this.group.name = 'SuperintelligenceSwarm';
 
-    // Build cone pointing forward along +Z with apex at origin
     const cone = new THREE.ConeGeometry(1.65, 6.2, 24, 1, true);
     cone.translate(0, -3.1, 0);
     cone.rotateX(-Math.PI / 2);
     this.coneGeo = cone;
   }
 
-  spawnForRun(arenaCenter: THREE.Vector3, floorY: number, killSwitchPos: THREE.Vector3): void {
+  /**
+   * Spawns 1 Sentinel patrolling each of the 3 London maps (far down the street so
+   * the start of the run feels eerily quiet), plus extra guard proximity near the Breach Switch.
+   */
+  spawnForRun(
+    arenaCenter: THREE.Vector3,
+    floorY: number,
+    breachMapIndex: MapIndex,
+    killSwitchPos: THREE.Vector3
+  ): void {
     this.clear();
 
-    // Hunter 1: Patrols far end of Surface Grid (Dim 0) so the opening starts eerily quiet
-    this.createUnit(
-      'ARCHITECT-01',
-      0,
-      new THREE.Vector3(arenaCenter.x - 8.8, floorY, arenaCenter.z - 8.4),
-      arenaCenter
-    );
+    const offsets = [
+      new THREE.Vector3(-8.6, 0, -8.4),
+      new THREE.Vector3(8.8, 0, -7.8),
+      new THREE.Vector3(-7.4, 0, -9.0),
+    ];
 
-    // Hunter 2: Guards Breach Layer (Dim 1) near the Kill Switch
-    this.createUnit(
-      'ARCHITECT-02',
-      1,
-      killSwitchPos.clone().add(new THREE.Vector3(4.2, 0, -3.5)),
-      arenaCenter
-    );
+    for (let m = 0 as MapIndex; m < 3; m = (m + 1) as MapIndex) {
+      const startPos =
+        m === breachMapIndex
+          ? killSwitchPos.clone().add(new THREE.Vector3(4.5, 0, -3.8))
+          : arenaCenter.clone().add(offsets[m]);
+      startPos.y = floorY;
 
-    // Hunter 3: Far flank of Surface Grid (Dim 0)
-    this.createUnit(
-      'ARCHITECT-03',
-      0,
-      new THREE.Vector3(arenaCenter.x + 9.2, floorY, arenaCenter.z - 7.8),
-      arenaCenter
-    );
+      this.createUnit(`ARCHITECT-0${m + 1}`, m, startPos, arenaCenter);
+    }
   }
 
   private createUnit(
     id: string,
-    dimension: 0 | 1,
+    mapIndex: MapIndex,
     startPos: THREE.Vector3,
     arenaCenter: THREE.Vector3
   ): HunterUnit {
@@ -225,23 +241,23 @@ export class HunterSwarm {
     root.position.copy(startPos);
 
     const bodyMat = makeEntityMaterial(this.ctx, {
-      dim: dimension,
+      dim: mapIndex,
       baseColor: '#090d14',
       emissive: '#1e293b',
     });
     const wireMat = makeEntityMaterial(this.ctx, {
-      dim: dimension,
+      dim: mapIndex,
       baseColor: '#111827',
       emissive: '#ff1e56',
       wireframe: true,
     });
     const eyeMat = makeEntityMaterial(this.ctx, {
-      dim: dimension,
+      dim: mapIndex,
       baseColor: '#ffffff',
       emissive: '#ff9e00',
     });
     const coneMat = makeEntityMaterial(this.ctx, {
-      dim: dimension,
+      dim: mapIndex,
       baseColor: '#ff1e56',
       emissive: '#ff9e00',
       opacity: 0.22,
@@ -269,7 +285,7 @@ export class HunterSwarm {
 
     const unit: HunterUnit = {
       id,
-      dimension,
+      mapIndex,
       state: 'patrol',
       position: startPos.clone(),
       yaw: Math.random() * Math.PI * 2,
@@ -291,16 +307,16 @@ export class HunterSwarm {
     return unit;
   }
 
-  setUnitDimension(unit: HunterUnit, dim: 0 | 1): void {
-    unit.dimension = dim;
+  setUnitMap(unit: HunterUnit, mapIndex: MapIndex): void {
+    unit.mapIndex = mapIndex;
     for (const mat of unit.allMaterials) {
-      mat.uniforms.uEntityDim.value = dim;
+      mat.uniforms.uEntityDim.value = mapIndex;
     }
   }
 
-  alertAllInDimension(dim: 0 | 1, targetPos: THREE.Vector3): void {
+  alertAllOnMap(mapIndex: MapIndex, targetPos: THREE.Vector3): void {
     for (const u of this.units) {
-      if (u.dimension === dim && u.state !== 'chase') {
+      if (u.mapIndex === mapIndex && u.state !== 'chase') {
         u.state = 'alert';
         u.alertTarget.copy(targetPos);
         u.alertTimer = 6.5;
@@ -308,9 +324,9 @@ export class HunterSwarm {
     }
   }
 
-  forceConvergeOnKillSwitch(killSwitchPos: THREE.Vector3): void {
+  forceConvergeOnKillSwitch(breachMapIndex: MapIndex, killSwitchPos: THREE.Vector3): void {
     for (const u of this.units) {
-      if (u.dimension === 1) {
+      if (u.mapIndex === breachMapIndex) {
         u.state = 'chase';
         u.alertTarget.copy(killSwitchPos);
       }
@@ -332,7 +348,7 @@ export class HunterSwarm {
     elapsed: number;
     survivedTime: number;
     playerPos: THREE.Vector3;
-    playerDim: 0 | 1;
+    playerMap: MapIndex;
     arenaCenter: THREE.Vector3;
     floorY: number;
     severingKillSwitch: boolean;
@@ -348,7 +364,7 @@ export class HunterSwarm {
       elapsed,
       survivedTime,
       playerPos,
-      playerDim,
+      playerMap,
       arenaCenter,
       floorY,
       severingKillSwitch,
@@ -360,13 +376,14 @@ export class HunterSwarm {
     const graceRamp = THREE.MathUtils.clamp(survivedTime / 16.0, 0.35, 1.0);
 
     let nearestDist = Infinity;
-    let nearestDir: THREE.Vector3 | null = null;
+    let nearestDir: THREE.Vector3 | null;
+    nearestDir = null;
     let anyLocked = false;
 
     for (const u of this.units) {
       u.attackCooldown = Math.max(0, u.attackCooldown - dt);
 
-      const sameDim = u.dimension === playerDim;
+      const sameMap = u.mapIndex === playerMap;
       const toPlayer = playerPos.clone().sub(u.position);
       toPlayer.y = 0;
       const dist2D = toPlayer.length();
@@ -378,101 +395,112 @@ export class HunterSwarm {
 
       const prevState = u.state;
 
-      if (!sameDim) {
-        // Lose lock immediately when player escapes into the other dimension!
-        if (u.state === 'chase') {
-          u.state = 'patrol';
-          u.waypoint.copy(this.pickWaypoint(arenaCenter, floorY));
+      if (sameMap) {
+        if (dist2D < nearestDist) {
+          nearestDist = dist2D;
+          nearestDir = dirToPlayer;
         }
-      } else {
-        // Detection check scales up from quiet opening into full hunt
+
         const sightRange = 5.5 + graceRamp * 4.3;
         const spottedInCone = dist2D < sightRange && cosAngle > 0.56;
         const heardClose = dist2D < 2.4 + graceRamp * 1.3;
         if (spottedInCone || heardClose || severingKillSwitch) {
           u.state = 'chase';
+          u.alertTimer = 4.2;
           if (prevState !== 'chase') {
             onNewLockOn(u);
           }
-        } else if (u.state === 'chase' && dist2D > 13.5) {
+        } else if (u.state === 'chase') {
+          u.alertTimer -= dt;
+          if (dist2D > 12.2 || u.alertTimer <= 0) {
+            u.state = 'alert';
+            u.alertTarget.copy(playerPos);
+            u.alertTimer = 4.0;
+          }
+        } else if (u.state === 'alert') {
+          u.alertTimer -= dt;
+          if (u.alertTimer <= 0) {
+            u.state = 'patrol';
+            u.waypoint = this.pickWaypoint(arenaCenter, floorY);
+          }
+        }
+      } else {
+        // Player escaped onto another map! Drop lock-on cleanly.
+        if (u.state === 'chase') {
           u.state = 'alert';
-          u.alertTarget.copy(playerPos);
-          u.alertTimer = 4.0;
+          u.alertTimer = 2.5;
+        } else if (u.state === 'alert') {
+          u.alertTimer -= dt;
+          if (u.alertTimer <= 0) {
+            u.state = 'patrol';
+          }
         }
       }
 
-      // Movement & Steering (eerie slow glide at start -> relentless pursuit)
+      // Movement & Steering
       let desiredTarget = u.waypoint;
       let speed = 1.45 + graceRamp * 0.85;
 
-      if (u.state === 'chase' && sameDim) {
+      if (u.state === 'chase' && sameMap) {
         desiredTarget = playerPos;
         speed = severingKillSwitch ? 4.85 : 3.65 + graceRamp * 0.75;
         anyLocked = true;
       } else if (u.state === 'alert') {
         desiredTarget = u.alertTarget;
         speed = 2.8 + graceRamp * 0.85;
-        u.alertTimer -= dt;
-        if (u.alertTimer <= 0 || u.position.distanceTo(u.alertTarget) < 1.1) {
+        if (u.position.distanceTo(u.alertTarget) < 1.1) {
           u.state = 'patrol';
-          u.waypoint.copy(this.pickWaypoint(arenaCenter, floorY));
+          u.waypoint = this.pickWaypoint(arenaCenter, floorY);
         }
-      } else if (u.position.distanceTo(u.waypoint) < 1.2) {
-        u.waypoint.copy(this.pickWaypoint(arenaCenter, floorY));
+      } else {
+        if (u.position.distanceTo(u.waypoint) < 1.2) {
+          u.waypoint = this.pickWaypoint(arenaCenter, floorY);
+        }
       }
 
       const moveVec = desiredTarget.clone().sub(u.position);
       moveVec.y = 0;
-      if (moveVec.lengthSq() > 0.01) {
+      const moveDist = moveVec.length();
+      if (moveDist > 0.05) {
+        moveVec.divideScalar(moveDist);
         const desiredYaw = Math.atan2(moveVec.x, moveVec.z);
-        let deltaYaw = desiredYaw - u.yaw;
-        while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
-        while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-        const turnRate = u.state === 'chase' ? 6.5 : 2.8;
-        u.yaw += deltaYaw * Math.min(1, dt * turnRate);
+        let diffYaw = desiredYaw - u.yaw;
+        while (diffYaw > Math.PI) diffYaw -= Math.PI * 2;
+        while (diffYaw < -Math.PI) diffYaw += Math.PI * 2;
+        u.yaw += diffYaw * Math.min(1, dt * (u.state === 'chase' ? 6.5 : 3.0));
+
+        u.position.addScaledVector(moveVec, speed * dt);
       }
 
-      const stepForward = new THREE.Vector3(Math.sin(u.yaw), 0, Math.cos(u.yaw));
-      u.position.addScaledVector(stepForward, speed * dt);
-      u.position.y =
-        floorY + 0.05 + Math.sin(elapsed * 3.1 + u.phaseOffset) * 0.14;
+      const hoverY =
+        floorY + 0.16 + Math.sin(elapsed * 2.8 + u.phaseOffset) * 0.12;
+      u.root.position.set(u.position.x, hoverY, u.position.z);
+      u.root.rotation.y = u.yaw;
 
-      // Visual state colors & aggressive ring spin
-      const spinMult = u.state === 'chase' ? 4.8 : u.state === 'alert' ? 2.4 : 1.0;
-      u.ringOuter.rotation.x += dt * 1.6 * spinMult;
-      u.ringOuter.rotation.y += dt * 1.1 * spinMult;
-      u.ringInner.rotation.y -= dt * 2.1 * spinMult;
-      u.ringInner.rotation.z += dt * 1.4 * spinMult;
-      u.coreMesh.rotation.y -= dt * 0.8 * spinMult;
+      const spinBoost = u.state === 'chase' ? 4.2 : u.state === 'alert' ? 2.2 : 1.0;
+      u.ringOuter.rotation.x += dt * 1.4 * spinBoost;
+      u.ringOuter.rotation.y += dt * 0.9 * spinBoost;
+      u.ringInner.rotation.z -= dt * 1.9 * spinBoost;
+      u.coreMesh.rotation.y -= dt * 0.8 * spinBoost;
 
-      if (u.state === 'chase') {
-        u.eyeMat.uniforms.uEmissive.value.set('#ff1744');
-        u.coneMat.uniforms.uEmissive.value.set('#ff1744');
+      if (u.state === 'chase' && sameMap) {
+        u.eyeMat.uniforms.uEmissive.value.set('#ff003c');
+        u.coneMat.uniforms.uEmissive.value.set('#ff003c');
         u.coneMat.uniforms.uOpacity.value = 0.34;
       } else if (u.state === 'alert') {
         u.eyeMat.uniforms.uEmissive.value.set('#ff6d00');
         u.coneMat.uniforms.uEmissive.value.set('#ff6d00');
-        u.coneMat.uniforms.uOpacity.value = 0.26;
+        u.coneMat.uniforms.uOpacity.value = 0.25;
       } else {
-        u.eyeMat.uniforms.uEmissive.value.set('#ffab00');
-        u.coneMat.uniforms.uEmissive.value.set('#ffab00');
-        u.coneMat.uniforms.uOpacity.value = 0.18;
+        u.eyeMat.uniforms.uEmissive.value.set('#ffbe0b');
+        u.coneMat.uniforms.uEmissive.value.set('#ff9e00');
+        u.coneMat.uniforms.uOpacity.value = 0.17;
       }
 
-      u.root.position.copy(u.position);
-      u.root.rotation.y = u.yaw;
-
-      if (sameDim) {
-        if (dist2D < nearestDist) {
-          nearestDist = dist2D;
-          nearestDir = dirToPlayer.clone();
-        }
-        if (dist2D < 1.08 && u.attackCooldown <= 0) {
-          u.attackCooldown = 2.4;
-          // Knock hunter slightly back after strike so player has a split second to bolt
-          u.position.addScaledVector(dirToPlayer, -2.2);
-          onCatchPlayer(u);
-        }
+      if (sameMap && dist2D < 1.08 && u.attackCooldown <= 0) {
+        u.attackCooldown = 2.4;
+        u.position.addScaledVector(dirToPlayer, -2.2);
+        onCatchPlayer(u);
       }
     }
 
@@ -500,18 +528,20 @@ export class HunterSwarm {
 export class KillSwitchNode {
   readonly group = new THREE.Group();
   readonly position = new THREE.Vector3();
-  readonly dimension: 0 | 1 = 1; // Lives inside the Breach Layer!
+  mapIndex: MapIndex = 1; // Can be placed on ANY of the 3 maps!
 
   private coreMesh: THREE.Mesh;
   private ringMesh: THREE.Mesh;
+  private outerHaloMesh: THREE.Mesh;
   private beamMat: THREE.ShaderMaterial;
   private coreMat: THREE.ShaderMaterial;
   private materials: THREE.ShaderMaterial[] = [];
 
-  private readonly pedestalGeo = new THREE.CylinderGeometry(0.24, 0.38, 1.35, 8);
-  private readonly coreGeo = new THREE.OctahedronGeometry(0.32, 0);
-  private readonly ringGeo = new THREE.TorusGeometry(0.52, 0.03, 8, 32);
-  private readonly beamGeo = new THREE.CylinderGeometry(0.06, 0.18, 6.5, 12, 1, true);
+  private readonly pedestalGeo = new THREE.CylinderGeometry(0.28, 0.44, 1.45, 8);
+  private readonly coreGeo = new THREE.OctahedronGeometry(0.38, 0);
+  private readonly ringGeo = new THREE.TorusGeometry(0.62, 0.036, 8, 32);
+  private readonly haloGeo = new THREE.TorusGeometry(0.85, 0.024, 8, 36);
+  private readonly beamGeo = new THREE.CylinderGeometry(0.08, 0.24, 8.5, 14, 1, true);
 
   constructor(ctx: SharedEntityUniformContext) {
     this.group.name = 'HardwareKillSwitch';
@@ -533,9 +563,9 @@ export class KillSwitchNode {
     });
     this.beamMat = makeEntityMaterial(ctx, {
       dim: 1,
-      baseColor: '#00f5d4',
+      baseColor: '#ffbe0b',
       emissive: '#00f5d4',
-      opacity: 0.28,
+      opacity: 0.34,
       coneFade: true,
       additive: true,
     });
@@ -546,21 +576,33 @@ export class KillSwitchNode {
     pedestal.position.y = -0.65;
 
     this.coreMesh = new THREE.Mesh(this.coreGeo, this.coreMat);
-    this.coreMesh.position.y = 0.25;
+    this.coreMesh.position.y = 0.32;
 
     this.ringMesh = new THREE.Mesh(this.ringGeo, ringMat);
-    this.ringMesh.position.y = 0.25;
+    this.ringMesh.position.y = 0.32;
+
+    this.outerHaloMesh = new THREE.Mesh(this.haloGeo, ringMat);
+    this.outerHaloMesh.position.y = 0.32;
 
     const beam = new THREE.Mesh(this.beamGeo, this.beamMat);
-    beam.position.y = 2.8;
+    beam.position.y = 3.8;
     beam.frustumCulled = false;
 
-    this.group.add(pedestal, this.coreMesh, this.ringMesh, beam);
+    this.group.add(pedestal, this.coreMesh, this.ringMesh, this.outerHaloMesh, beam);
   }
 
-  placeRandomly(arenaCenter: THREE.Vector3, floorY: number): THREE.Vector3 {
+  placeOnMap(
+    mapIndex: MapIndex,
+    arenaCenter: THREE.Vector3,
+    floorY: number
+  ): THREE.Vector3 {
+    this.mapIndex = mapIndex;
+    for (const mat of this.materials) {
+      mat.uniforms.uEntityDim.value = mapIndex;
+    }
+
     const angle = Math.random() * Math.PI * 2;
-    const dist = 6.8 + Math.random() * 3.2;
+    const dist = 5.8 + Math.random() * 3.4;
     this.position.set(
       arenaCenter.x + Math.cos(angle) * dist,
       floorY,
@@ -574,20 +616,23 @@ export class KillSwitchNode {
     const boost = 1 + severProgress * 8;
     this.coreMesh.rotation.y += dt * 1.8 * boost;
     this.coreMesh.rotation.x += dt * 1.1 * boost;
-    this.coreMesh.position.y = 0.25 + Math.sin(elapsed * 3.5) * 0.08 + severProgress * 0.25;
+    this.coreMesh.position.y = 0.32 + Math.sin(elapsed * 3.5) * 0.09 + severProgress * 0.25;
 
     this.ringMesh.rotation.x = Math.PI * 0.35 + elapsed * 1.4 * boost;
     this.ringMesh.rotation.y = elapsed * 2.1 * boost;
     this.ringMesh.scale.setScalar(1 + severProgress * 0.45);
 
+    this.outerHaloMesh.rotation.x = -Math.PI * 0.25 - elapsed * 0.9 * boost;
+    this.outerHaloMesh.rotation.z = elapsed * 1.3 * boost;
+
     if (severProgress > 0.01) {
       this.coreMat.uniforms.uEmissive.value.set('#ffffff');
       this.beamMat.uniforms.uEmissive.value.set('#ffbe0b');
-      this.beamMat.uniforms.uOpacity.value = 0.48;
+      this.beamMat.uniforms.uOpacity.value = 0.54;
     } else {
       this.coreMat.uniforms.uEmissive.value.set('#00f5d4');
       this.beamMat.uniforms.uEmissive.value.set('#00f5d4');
-      this.beamMat.uniforms.uOpacity.value = 0.26;
+      this.beamMat.uniforms.uOpacity.value = 0.34;
     }
   }
 
@@ -596,6 +641,7 @@ export class KillSwitchNode {
     this.pedestalGeo.dispose();
     this.coreGeo.dispose();
     this.ringGeo.dispose();
+    this.haloGeo.dispose();
     this.beamGeo.dispose();
   }
 }

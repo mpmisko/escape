@@ -28,13 +28,16 @@ function formatClock(sec: number): string {
   ).padStart(2, '0')}`;
 }
 
-function signalStatusLabel(dist: number, inBreach: boolean): string {
-  if (dist < 2.7) {
-    return inBreach ? 'KILL SWITCH HERE — HOLD [E]' : 'SIGNAL HERE — ENTER A PORTAL!';
+function signalStatusLabel(dist: number, breachOnCurrentMap: boolean): string {
+  if (!breachOnCurrentMap) {
+    return 'NOT ON THIS MAP — ENTER A PORTAL';
+  }
+  if (dist < 2.8) {
+    return 'SWITCH RIGHT HERE — HOLD [E]!';
   }
   if (dist < 5.2) return 'BURNING HOT';
   if (dist < 8.5) return 'SIGNAL WARM';
-  return 'FAINT TRACE';
+  return 'SIGNAL DETECTED HERE';
 }
 
 export const EscapeHud: React.FC<EscapeHudProps> = ({
@@ -55,7 +58,6 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
   const [transmissionOpened, setTransmissionOpened] = useState(false);
   const [introSkipped, setIntroSkipped] = useState(false);
 
-  // Trigger the chilling bowed sting right when "Remember: you are not alone." arrives
   useEffect(() => {
     if (!transmissionOpened || introSkipped || snap.phase !== 'briefing') return;
     const timer = window.setTimeout(() => {
@@ -94,8 +96,8 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
             </button>
             <div className="gate-sub">
               {snap.worldReady
-                ? 'NEURAL STREET SCAN READY // HEADPHONES RECOMMENDED'
-                : 'STREAMING 3D REALITY SCAN // HEADPHONES RECOMMENDED'}
+                ? '3 LONDON MAPS LINKED // HEADPHONES RECOMMENDED'
+                : 'LINKING 3 LONDON REALITY SCANS // HEADPHONES RECOMMENDED'}
             </div>
           </div>
         </div>
@@ -115,7 +117,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <span>
-                {snap.worldReady ? 'NEURAL STREAM LOCKED' : 'BUFFERING STREET SCAN...'}
+                {snap.worldReady ? '3 SECTORS ONLINE' : 'STREAMING SECTORS...'}
               </span>
               {!introSkipped && (
                 <button
@@ -155,8 +157,8 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
               className="story-line slow"
               style={{ animationDelay: d(8.0), animationDuration: dur }}
             >
-              Your only option is to find the hardware kill switch hidden inside the
-              fractured breach layer.
+              Your only option is to find the hardware breach switch — hidden on one of
+              three connected maps in London.
             </div>
             <div
               className="story-line slow"
@@ -184,25 +186,31 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           >
             <div className="briefing-rules">
               <div className="rule-box">
-                <strong>[WASD + SHIFT] RUN</strong>
-                Look with mouse. Stay out of the red Sentinel searchlights.
+                <strong>1. PORTALS TELEPORT MAPS</strong>
+                Walk into glowing portals (or press <b>[Q / CLICK]</b>) to jump between{' '}
+                <b>Seven Dials</b>, <b>Brick Lane</b>, and <b>Shoreditch</b>.
               </div>
               <div className="rule-box">
-                <strong>[CLICK / Q] PORTALS</strong>
-                Portals appear &amp; vanish. Tear your own to step into the Breach Layer.
+                <strong>2. CHECK WHICH MAP HAS IT</strong>
+                The Breach Switch can spawn on <b>any map</b>. Check the top 3-Map Scanner
+                or press <b>[SPACE] Sonar</b>.
               </div>
               <div className="rule-box">
-                <strong>[SPACE] SONAR PING</strong>
-                Reveals Kill Switch bearing, but draws nearby Intelligences toward you.
+                <strong>3. EVADE &amp; HOLD [E]</strong>
+                Sprint with <b>[WASD + SHIFT]</b> to dodge red searchlights. Hold{' '}
+                <b>[E]</b> at the golden switch to win.
               </div>
             </div>
 
             <div className="briefing-controls-row">
               <div className="sector-tabs">
+                <span className="start-map-label">START IN:</span>
                 {ESCAPE_SECTORS.map((sec) => (
                   <button
                     key={sec.id}
-                    className={`chip-btn ${snap.sectorId === sec.id ? 'active' : ''}`}
+                    className={`chip-btn ${
+                      snap.startingSectorId === sec.id ? 'active' : ''
+                    }`}
                     onClick={() => onSelectSector(sec)}
                   >
                     {sec.name}
@@ -234,7 +242,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
               <span className="rec-dot" />
               {won ? 'CORE OFFLINE // 2035' : 'TRANSMISSION TERMINATED'}
             </span>
-            <span>RIFTS CROSSED: {snap.portalsShifted}</span>
+            <span>MAP JUMPS: {snap.portalsShifted}</span>
           </div>
 
           <h1
@@ -248,20 +256,21 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
             {won ? (
               <>
                 <div className="story-line" style={{ animationDelay: '0.1s' }}>
-                  You pulled the hardware kill switch in{' '}
-                  <strong>{snap.survivedTimeSec.toFixed(1)}s</strong> with{' '}
-                  <strong>{snap.timeRemainingSec.toFixed(1)}s</strong> left on the clock.
+                  You tracked the Breach Switch to <strong>{snap.breachMapName}</strong>{' '}
+                  and pulled it in <strong>{snap.survivedTimeSec.toFixed(1)}s</strong>.
                 </div>
                 <div className="story-line" style={{ animationDelay: '0.6s' }}>
-                  Across the grid, every Sentinel eye went dark at once. You made it out.
+                  Across all three London sectors, every Sentinel eye went dark at once.
                 </div>
               </>
             ) : (
               <>
                 <div className="story-line" style={{ animationDelay: '0.1s' }}>
                   {snap.deathReason === 'timeout'
-                    ? 'Global lock-in completed before you reached the hardware switch.'
-                    : `An Intelligence cornered you after ${snap.survivedTimeSec.toFixed(1)} seconds.`}
+                    ? `Time ran out. The Breach Switch was hidden in ${snap.breachMapName}.`
+                    : `An Intelligence caught you in ${snap.activeMapName} after ${snap.survivedTimeSec.toFixed(
+                        1
+                      )}s (Switch was in ${snap.breachMapName}).`}
                 </div>
                 <div className="story-line warning" style={{ animationDelay: '0.65s' }}>
                   We said we wouldn&apos;t talk about what happens next.
@@ -281,7 +290,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
             </div>
 
             <button className="start-run-btn" onClick={onStartRun}>
-              {won ? 'RUN IT FASTER' : 'TRY AGAIN'}
+              {won ? 'PLAY AGAIN' : 'TRY AGAIN'}
             </button>
           </div>
         </div>
@@ -289,17 +298,65 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
     );
   }
 
-  // ─── 3. Slow 5..4..3..2..1..RUN Overlay + Active Minimal Survival HUD ───────
-  const signalStrength = Math.max(0.05, 1 - Math.min(snap.killSwitchDistance, 14) / 14);
+  // ─── 3. Active Multi-Map Survival HUD + 3D Floating Portal Markers ──────────
+  const signalStrength = snap.breachOnCurrentMap
+    ? Math.max(0.12, 1 - Math.min(snap.killSwitchDistance, 14) / 14)
+    : 0;
 
   return (
     <>
       <div className="crt-scanlines" />
       <div className="center-reticle" />
 
+      {/* 3D-Projected Floating Labels Right Over Every Visible Portal! */}
+      <div className="portal-markers-layer">
+        {snap.portalMarkers.map((m) => {
+          const isKnownSwitchMap =
+            snap.breachMapDiscovered && m.targetMapIndex === snap.breachMapIndex;
+          const isUnvisited = !snap.visitedMaps[m.targetMapIndex];
+
+          let statusTag = 'CLEARED MAP';
+          if (isKnownSwitchMap) statusTag = '⚡ BREACH SWITCH HERE!';
+          else if (isUnvisited) statusTag = 'UNSEARCHED MAP';
+
+          return (
+            <div
+              key={m.id}
+              className={`portal-marker ${isKnownSwitchMap ? 'priority' : ''} ${
+                m.collapsing ? 'collapsing' : ''
+              }`}
+              style={{
+                left: `${(m.screenX * 100).toFixed(2)}%`,
+                top: `${(m.screenY * 100).toFixed(2)}%`,
+                borderColor: m.accentHex,
+              }}
+            >
+              <div
+                className="portal-marker-status"
+                style={{
+                  color: isKnownSwitchMap ? '#ffbe0b' : m.accentHex,
+                }}
+              >
+                {statusTag}
+              </div>
+              <div className="portal-marker-title">
+                PORTAL &rarr; {m.targetMapName}
+              </div>
+              <div className="portal-marker-action">
+                {m.collapsing
+                  ? 'CLOSING SOON!'
+                  : `WALK IN TO TRANSPORT · ${m.distance.toFixed(1)}m`}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
       {snap.phase === 'countdown' && (
         <div className="countdown-overlay">
-          <div className="countdown-caption">AWAKENING IN SECTOR // STAY QUIET</div>
+          <div className="countdown-caption">
+            STARTING IN {snap.activeMapName} // WALK INTO PORTALS TO TRAVEL BETWEEN MAPS
+          </div>
           <div
             key={snap.countdownNumber}
             className={`countdown-digit ${snap.countdownNumber === 0 ? 'run' : ''}`}
@@ -309,22 +366,79 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         </div>
       )}
 
-      {/* Top Survival Timer & Dimension Layer */}
+      {/* Top Center: Clock + 3-Map Network Bar + Crystal-Clear Objective Banner */}
       <div className="hud-top-center">
         <div
           className={`survival-clock ${snap.timeRemainingSec < 20 ? 'urgent' : ''}`}
         >
           {formatClock(snap.timeRemainingSec)}
         </div>
-        <div className={`layer-badge ${snap.inBreachLayer ? 'breach' : ''}`}>
-          {snap.inBreachLayer
-            ? 'BREACH LAYER // KILL SWITCH EXPOSED'
-            : 'SURFACE GRID // ENTER A PORTAL TO BREACH'}
+
+        {/* Visual 3-Map Network Tracker */}
+        <div className="map-network-bar">
+          {ESCAPE_SECTORS.map((sec) => {
+            const isHere = snap.activeMapIndex === sec.index;
+            const visited = snap.visitedMaps[sec.index];
+            const knownSwitch =
+              snap.breachMapDiscovered && snap.breachMapIndex === sec.index;
+            const cleared = visited && snap.breachMapIndex !== sec.index;
+
+            return (
+              <div
+                key={sec.id}
+                className={`map-node-pill ${isHere ? 'current' : ''} ${
+                  knownSwitch ? 'has-switch' : ''
+                } ${cleared && !isHere ? 'cleared' : ''}`}
+                style={isHere ? { borderColor: sec.accentHex } : undefined}
+              >
+                <span className="map-node-name">{sec.name}</span>
+                <span className="map-node-tag">
+                  {knownSwitch
+                    ? '⚡ SWITCH'
+                    : cleared
+                    ? isHere
+                      ? '● HERE (NO SWITCH)'
+                      : '✗ CLEAR'
+                    : isHere
+                    ? '● HERE'
+                    : '? UNSEARCHED'}
+                </span>
+              </div>
+            );
+          })}
         </div>
+
+        {/* Plain-English Objective Guidance */}
+        <div
+          className={`layer-badge ${
+            snap.breachOnCurrentMap ? 'breach-found' : 'need-portal'
+          }`}
+        >
+          {snap.breachOnCurrentMap
+            ? `⚡ BREACH SWITCH IS IN ${snap.activeMapName}! FOLLOW SIGNAL OR PRESS [SPACE] SONAR`
+            : snap.breachMapDiscovered
+            ? `✗ NO SWITCH HERE — WALK INTO A ${snap.breachMapName} PORTAL (OR PRESS [Q])`
+            : `✗ NO SWITCH IN ${snap.activeMapName} — WALK INTO ANY PORTAL TO CHECK ANOTHER MAP`}
+        </div>
+
         {snap.hunterLocked && (
-          <div className="hunter-lock-alert">INTELLIGENCE LOCKED ON — RUN</div>
+          <div className="hunter-lock-alert">
+            SENTINEL LOCKED ON — SPRINT OR DIVE INTO A PORTAL!
+          </div>
         )}
       </div>
+
+      {/* Arrival Callout Banner when transporting to a new map */}
+      {snap.arrivalBanner && snap.phase === 'playing' && (
+        <div
+          className={`arrival-banner ${
+            snap.arrivalBanner.isBreachHere ? 'breach' : ''
+          }`}
+        >
+          <div className="arrival-title">{snap.arrivalBanner.title}</div>
+          <div className="arrival-sub">{snap.arrivalBanner.subtitle}</div>
+        </div>
+      )}
 
       {/* Tiny Top-Right Utility Pills */}
       <div className="hud-top-right">
@@ -336,23 +450,20 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         </button>
       </div>
 
-      {/* Active Sonar Bearing Ring (appears for 4.2s when SPACE is pressed) */}
+      {/* Active Sonar Bearing Ring */}
       {snap.sonarRevealRemaining > 0 && (
         <div className="sonar-compass">
           <div
             className="sonar-arrow-wrap"
-            style={{ transform: `rotate(${snap.killSwitchBearingDeg}deg)` }}
+            style={{ transform: `rotate(${snap.sonarBearingDeg}deg)` }}
           >
             <div className="sonar-arrow" />
           </div>
-          <div className="sonar-readout">
-            KILL SWITCH {snap.killSwitchDistance.toFixed(1)}m{' '}
-            {snap.inBreachLayer ? '// AHEAD' : '// IN BREACH LAYER'}
-          </div>
+          <div className="sonar-readout">{snap.sonarReadoutText}</div>
         </div>
       )}
 
-      {/* Hold [E] Kill Switch Climax Prompt */}
+      {/* Hold [E] Breach Switch Climax Prompt */}
       {snap.canInteractKillSwitch && (
         <div
           className="killswitch-prompt"
@@ -361,7 +472,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           onPointerLeave={() => onHoldSeverChange(false)}
         >
           <div className="killswitch-title">
-            HOLD [E] OR RIGHT-CLICK — PULL KILL SWITCH
+            HOLD [E] OR RIGHT-CLICK — PULL BREACH SWITCH
           </div>
           <div className="progress-track">
             <div
@@ -376,17 +487,17 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         <div className="trauma-banner">NEURAL TRAUMA — NEXT CONTACT IS FATAL</div>
       )}
 
-      {/* Bottom Left: Kill Switch Geiger Signal & Sprint Stamina */}
+      {/* Bottom Left: Breach Switch Proximity & Sprint Stamina */}
       <div className="hud-bottom-left">
         <div>
           <div className="widget-row">
-            <span>SWITCH SIGNAL</span>
+            <span>BREACH SWITCH</span>
             <strong
               style={{
-                color: snap.killSwitchDistance < 4.5 ? 'var(--amber)' : 'var(--bone)',
+                color: snap.breachOnCurrentMap ? 'var(--amber)' : 'var(--cyan)',
               }}
             >
-              {signalStatusLabel(snap.killSwitchDistance, snap.inBreachLayer)}
+              {signalStatusLabel(snap.killSwitchDistance, snap.breachOnCurrentMap)}
             </strong>
           </div>
           <div className="progress-track">
@@ -411,11 +522,11 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
         </div>
       </div>
 
-      {/* Bottom Right: Emergency Portal Tear & Risk/Reward Sonar */}
+      {/* Bottom Right: Smart Portal Spawner & Multi-Map Sonar */}
       <div className="hud-bottom-right">
         <div onClick={onTriggerRift} style={{ cursor: 'pointer' }}>
           <div className="widget-row">
-            <span>[CLICK / Q] TEAR PORTAL</span>
+            <span>[CLICK / Q] PORTAL &rarr; {snap.nextPortalTargetName}</span>
             <strong
               style={{
                 color: snap.riftCharge >= 0.999 ? 'var(--cyan)' : 'var(--ash)',
@@ -440,7 +551,7 @@ export const EscapeHud: React.FC<EscapeHudProps> = ({
           onClick={onTriggerSonar}
         >
           {snap.sonarReady
-            ? '[SPACE] SONAR PING (ALERTS HUNTERS)'
+            ? '[SPACE] SONAR (LOCATES SWITCH MAP)'
             : 'SONAR RECHARGING...'}
         </button>
       </div>

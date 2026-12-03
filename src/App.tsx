@@ -11,15 +11,29 @@ import { EscapeHud } from './ui/EscapeHud';
 const INITIAL_SNAP: EscapeHudSnapshot = {
   phase: 'briefing',
   countdownNumber: 5,
-  timeRemainingSec: 105,
+  timeRemainingSec: 115,
   survivedTimeSec: 0,
-  inBreachLayer: false,
+
+  startingSectorId: 'seven-dials',
+  activeMapIndex: 0,
+  activeMapName: 'SEVEN DIALS',
+  activeMapAccent: '#ffab00',
+  breachOnCurrentMap: false,
+  breachMapDiscovered: false,
+  breachMapIndex: 1,
+  breachMapName: 'BRICK LANE',
+  visitedMaps: [true, false, false],
+  portalMarkers: [],
+  nextPortalTargetName: 'BRICK LANE',
+  arrivalBanner: null,
+
   stamina: 1,
   riftCharge: 1,
   sonarReady: true,
   sonarRevealRemaining: 0,
+  sonarBearingDeg: 0,
+  sonarReadoutText: '',
   killSwitchDistance: 9.5,
-  killSwitchBearingDeg: 0,
   canInteractKillSwitch: false,
   severProgress: 0,
   hunterNearestDist: 10,
@@ -28,7 +42,6 @@ const INITIAL_SNAP: EscapeHudSnapshot = {
   portalsShifted: 0,
   worldReady: false,
   fps: 60,
-  sectorId: 'seven-dials',
   deathReason: null,
 };
 
@@ -77,17 +90,17 @@ export const App: React.FC = () => {
 
   const handleSelectSector = (sector: EscapeSector) => {
     engineRef.current?.loadSector(sector);
-    showToast(`LOADING SECTOR: ${sector.name}`);
+    showToast(`START MAP: ${sector.name}`);
   };
 
   const handleShareResult = async () => {
     const url = window.location.origin + window.location.pathname;
     const text =
       snap.phase === 'victory'
-        ? `It's 2035. I pulled the Kill Switch and escaped in ${snap.survivedTimeSec.toFixed(
+        ? `It's 2035. I jumped ${snap.portalsShifted} portals across London and pulled the Kill Switch in ${snap.survivedTimeSec.toFixed(
             1
           )}s. Think you can survive? ${url}`
-        : `It's 2035. The Superintelligence got me after ${snap.survivedTimeSec.toFixed(
+        : `It's 2035. The Superintelligence got me in ${snap.activeMapName} after ${snap.survivedTimeSec.toFixed(
             1
           )}s. Find the Kill Switch: ${url}`;
     try {

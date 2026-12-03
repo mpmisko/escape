@@ -1,7 +1,7 @@
 :root {
   --void: #030509;
-  --panel: rgba(5, 8, 14, 0.78);
-  --border: rgba(255, 255, 255, 0.14);
+  --panel: rgba(5, 8, 14, 0.82);
+  --border: rgba(255, 255, 255, 0.15);
   --cyan: #00f5d4;
   --blood: #ff1744;
   --amber: #ffab00;
@@ -152,10 +152,10 @@ body,
 }
 
 .briefing-card {
-  width: min(650px, 100%);
+  width: min(690px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
 }
 
 .rec-header {
@@ -207,8 +207,8 @@ body,
 }
 
 .story-monologue.slow-paced {
-  gap: 13px;
-  font-size: 16px;
+  gap: 12px;
+  font-size: 15.5px;
 }
 
 .story-line {
@@ -227,14 +227,14 @@ body,
   font-weight: 600;
   letter-spacing: 0.11em;
   text-transform: uppercase;
-  margin-top: 6px;
+  margin-top: 4px;
   text-shadow: 0 0 18px rgba(255, 23, 68, 0.55);
 }
 
 .briefing-footer-reveal {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   opacity: 0;
   transform: translateY(8px);
   animation: lineIn 2.0s forwards ease-out;
@@ -243,12 +243,18 @@ body,
 .briefing-rules {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  gap: 12px;
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  padding: 12px 0;
+  padding: 13px 0;
   font-size: 11px;
+  line-height: 1.48;
   color: var(--ash);
+}
+
+.rule-box b {
+  color: var(--bone);
+  font-weight: 600;
 }
 
 .rule-box strong {
@@ -256,8 +262,8 @@ body,
   font-family: var(--font-display);
   color: var(--cyan);
   font-size: 12px;
-  letter-spacing: 0.1em;
-  margin-bottom: 3px;
+  letter-spacing: 0.09em;
+  margin-bottom: 4px;
 }
 
 .briefing-controls-row {
@@ -270,18 +276,27 @@ body,
 
 .sector-tabs {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+
+.start-map-label {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--ash);
+  margin-right: 2px;
 }
 
 .chip-btn {
   appearance: none;
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
   color: var(--ash);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   letter-spacing: 0.08em;
-  padding: 7px 11px;
+  padding: 7px 10px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -290,7 +305,7 @@ body,
 .chip-btn.active {
   border-color: var(--cyan);
   color: var(--bone);
-  background: rgba(0, 245, 212, 0.12);
+  background: rgba(0, 245, 212, 0.13);
 }
 
 .start-run-btn {
@@ -313,6 +328,70 @@ body,
   box-shadow: 0 0 40px rgba(255, 23, 68, 0.75);
 }
 
+/* ─── 3D-Projected Floating Portal Labels ──────────────────────────────────── */
+.portal-markers-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  overflow: hidden;
+}
+
+.portal-marker {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  background: rgba(3, 6, 12, 0.86);
+  border: 1px solid var(--cyan);
+  padding: 5px 10px;
+  text-align: center;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
+  transition: opacity 0.15s ease;
+}
+
+.portal-marker::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 6px solid currentColor;
+  opacity: 0.6;
+}
+
+.portal-marker.priority {
+  border-color: var(--amber) !important;
+  box-shadow: 0 0 24px rgba(255, 171, 0, 0.45);
+}
+
+.portal-marker.collapsing {
+  animation: blink 0.35s infinite;
+}
+
+.portal-marker-status {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.15em;
+}
+
+.portal-marker-title {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #ffffff;
+  margin: 1px 0;
+}
+
+.portal-marker-action {
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: #cbd5e1;
+}
+
 /* ─── Slow 5..4..3..2..1..RUN Awakening Countdown ─────────────────────────── */
 .countdown-overlay {
   position: absolute;
@@ -329,8 +408,10 @@ body,
 
 .countdown-caption {
   font-size: 11px;
-  letter-spacing: 0.28em;
-  color: rgba(237, 242, 247, 0.62);
+  letter-spacing: 0.22em;
+  color: rgba(237, 242, 247, 0.72);
+  text-align: center;
+  padding: 0 16px;
 }
 
 .countdown-digit {
@@ -350,10 +431,10 @@ body,
   text-shadow: 0 0 34px rgba(255, 23, 68, 0.75);
 }
 
-/* ─── Minimal Survival Horror HUD ──────────────────────────────────────────── */
+/* ─── Top Center: Clock + 3-Map Network + Objective Banner ─────────────────── */
 .hud-top-center {
   position: absolute;
-  top: 16px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 10;
@@ -361,15 +442,16 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  width: min(92vw, 720px);
 }
 
 .survival-clock {
   font-family: var(--font-display);
-  font-size: 38px;
+  font-size: 34px;
   font-weight: 700;
   letter-spacing: 0.12em;
-  padding: 2px 18px;
+  padding: 1px 16px;
   background: var(--panel);
   border: 1px solid var(--border);
 }
@@ -381,18 +463,81 @@ body,
   animation: blink 0.65s infinite;
 }
 
-.layer-badge {
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  padding: 3px 10px;
-  background: rgba(0, 0, 0, 0.72);
-  border: 1px solid var(--border);
+.map-network-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.map-node-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 10px;
+  background: rgba(3, 6, 12, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  min-width: 124px;
+}
+
+.map-node-pill.current {
+  background: rgba(14, 22, 36, 0.92);
+  box-shadow: 0 0 16px rgba(0, 245, 212, 0.18);
+}
+
+.map-node-pill.cleared {
+  opacity: 0.48;
+}
+
+.map-node-pill.has-switch {
+  border-color: var(--amber) !important;
+  box-shadow: 0 0 18px rgba(255, 171, 0, 0.35);
+}
+
+.map-node-name {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--bone);
+}
+
+.map-node-tag {
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
   color: var(--ash);
 }
 
-.layer-badge.breach {
+.map-node-pill.current .map-node-tag {
   color: var(--cyan);
-  border-color: rgba(0, 245, 212, 0.5);
+}
+
+.map-node-pill.has-switch .map-node-tag {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.layer-badge {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  padding: 4px 12px;
+  background: rgba(3, 6, 12, 0.86);
+  border: 1px solid var(--border);
+  color: var(--bone);
+  text-align: center;
+}
+
+.layer-badge.need-portal {
+  border-color: rgba(0, 245, 212, 0.45);
+  color: var(--cyan);
+}
+
+.layer-badge.breach-found {
+  border-color: var(--amber);
+  color: var(--amber);
+  font-weight: 600;
+  box-shadow: 0 0 18px rgba(255, 171, 0, 0.28);
 }
 
 .hunter-lock-alert {
@@ -400,11 +545,50 @@ body,
   font-family: var(--font-display);
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.18em;
   color: #ffffff;
-  background: rgba(255, 23, 68, 0.86);
+  background: rgba(255, 23, 68, 0.88);
   padding: 3px 12px;
   animation: blink 0.35s infinite;
+}
+
+/* Center Map Arrival Callout */
+.arrival-banner {
+  position: absolute;
+  top: 176px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  pointer-events: none;
+  background: rgba(4, 8, 15, 0.9);
+  border: 1px solid var(--cyan);
+  padding: 8px 18px;
+  text-align: center;
+  animation: lineIn 0.35s ease-out forwards;
+}
+
+.arrival-banner.breach {
+  border-color: var(--amber);
+  box-shadow: 0 0 26px rgba(255, 171, 0, 0.38);
+}
+
+.arrival-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #ffffff;
+}
+
+.arrival-sub {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--cyan);
+  margin-top: 2px;
+}
+
+.arrival-banner.breach .arrival-sub {
+  color: var(--amber);
 }
 
 .hud-top-right {
@@ -465,12 +649,13 @@ body,
 }
 
 .sonar-readout {
-  margin-top: 190px;
+  margin-top: 194px;
   font-size: 10px;
   letter-spacing: 0.12em;
   color: var(--amber);
-  background: rgba(0, 0, 0, 0.78);
-  padding: 3px 8px;
+  background: rgba(0, 0, 0, 0.84);
+  border: 1px solid rgba(255, 171, 0, 0.4);
+  padding: 4px 10px;
   white-space: nowrap;
 }
 
@@ -481,10 +666,10 @@ body,
   top: 62%;
   transform: translate(-50%, -50%);
   z-index: 14;
-  background: rgba(5, 10, 16, 0.92);
+  background: rgba(5, 10, 16, 0.94);
   border: 1px solid var(--amber);
   padding: 12px 22px;
-  min-width: 290px;
+  min-width: 300px;
   text-align: center;
   box-shadow: 0 0 30px rgba(255, 171, 0, 0.35);
   cursor: pointer;
@@ -525,7 +710,7 @@ body,
   position: absolute;
   bottom: 18px;
   left: 18px;
-  width: 245px;
+  width: 265px;
   z-index: 10;
   pointer-events: none;
   background: var(--panel);
@@ -540,7 +725,7 @@ body,
   position: absolute;
   bottom: 18px;
   right: 18px;
-  width: 255px;
+  width: 275px;
   z-index: 10;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -554,13 +739,15 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 10px;
-  letter-spacing: 0.12em;
+  gap: 8px;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
   color: var(--ash);
 }
 
 .widget-row strong {
   color: var(--bone);
+  text-align: right;
 }
 
 .trauma-banner {
